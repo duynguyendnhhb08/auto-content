@@ -632,15 +632,22 @@ function renderHistory() {
   wrap.innerHTML = state.historyItems
     .map((item) => {
       const c = item.content || {};
-      const firstHeadline = (c.catchy_headlines && c.catchy_headlines[0]) || c.topic_keyword || item.keyword;
+      const titleLine =
+        c.vi_headline ||
+        c.jp_headline ||
+        (c.catchy_headlines && c.catchy_headlines[0]) ||
+        c.topic_keyword ||
+        item.keyword;
+      const previewLine = c.vi_body || c.jp_body || c.vietnamese_summary || "";
       return `
       <div class="history-card">
         <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
           <span class="pill pill-rose">${escapeHtml((item.keyword || "").slice(0, 32))}</span>
           <span class="muted small">${formatTime(item.created_at)}</span>
         </div>
-        <h3>${escapeHtml(firstHeadline)}</h3>
-        <div class="vi-desc-box" style="margin-top:0; max-width:none;">${escapeHtml((c.vietnamese_summary || "").slice(0, 210))}...</div>
+        <h3>${escapeHtml(titleLine)}</h3>
+        ${c.jp_headline ? `<div class="jp-orig-line" style="margin-top:0;">🇯🇵 ${escapeHtml(c.jp_headline)}</div>` : ""}
+        <div class="vi-desc-box" style="margin-top:0; max-width:none;">${escapeHtml(previewLine.slice(0, 200))}${previewLine.length > 200 ? "..." : ""}</div>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:auto; padding-top:6px;">
           <span class="pill pill-muted">${escapeHtml(item.model_used)}</span>
           <div class="action-cell">
@@ -691,8 +698,8 @@ function openDrawerBase(keyword, openStudio = false, trendObj = null) {
   document.getElementById("aiOutputArea").innerHTML = `
     <div class="empty-studio">
       <div class="empty-icon">⚡</div>
-      <h3>Sẵn sàng tạo bộ Content Tin Sốc & Tranh Cãi Từ X</h3>
-      <p class="muted">Gemini AI sẽ đọc các bài đăng & bình luận thực tế trên X Nhật về chủ đề này, viết 2-3 dòng mô tả tiếng Việt rõ ràng kèm tiêu đề giật tít, kịch bản TikTok/Reels 45-60s, bài Facebook & Thread X.</p>
+      <h3>Sẵn sàng viết Bản Tin Cực Sốc Tiếng Nhật (~500 chữ)</h3>
+      <p class="muted">Gemini AI sẽ đọc bài đăng & bình luận 24h rồi viết gọn thành <strong>1 đoạn tin tức tiếng Nhật cực sốc (~500 chữ, không lan man)</strong> gồm Tiêu đề, Hook, Nội dung giật tít — kèm <strong>bản dịch tiếng Việt đối chiếu ngay bên dưới</strong>.</p>
     </div>
   `;
 
@@ -815,7 +822,7 @@ async function triggerGeminiGeneration() {
 
   btn.classList.add("loading");
   btn.disabled = true;
-  txt.textContent = "Gemini đang phân tích tin X Nhật & viết kịch bản...";
+  txt.textContent = "Gemini đang viết bản tin sốc tiếng Nhật (~500 chữ)...";
 
   try {
     const payload = {
@@ -843,140 +850,119 @@ async function triggerGeminiGeneration() {
 
     renderAiPack(data.content, data.model_used);
     loadHistory();
-    showToast("Đã tạo xong bộ content tin sốc bằng Gemini!");
+    showToast("Đã viết xong bản tin sốc tiếng Nhật (~500 chữ) + dịch Việt!");
   } catch (err) {
     errBox.textContent = "⚠ " + err.message;
     errBox.classList.remove("hidden");
   } finally {
     btn.classList.remove("loading");
     btn.disabled = false;
-    txt.textContent = "⚡ Phân Tích Tin Nhật & Sinh Content Sốc Bằng Gemini";
+    txt.textContent = "⚡ Viết Tin Sốc Tiếng Nhật (~500 chữ) + Dịch Việt";
   }
 }
 
 function renderAiPack(c, modelUsed = "") {
   const area = document.getElementById("aiOutputArea");
-  const script = c.tiktok_reels_script || {};
-  const fullVideoScript = `[MÔ TẢ NỘI DUNG]\n${script.vi_overview || ""}\n\n[HOOK 3 GIÂY]\n${script.hook_3s || ""}\n\n[HÌNH ẢNH / B-ROLL]\n${script.visual_cue || ""}\n\n[LỜI THOẠI 45-60S]\n${script.body_script || ""}\n\n[CTA KÉO COMMENT]\n${script.cta_comment_bait || ""}`;
-  const fullThread = (c.x_thread || []).map((t, i) => `${i + 1}/ ${t}`).join("\n\n");
-  const hashtagsStr = (c.hashtags || []).join(" ");
 
+  // New focused Japanese ~500-char shock news + Vietnamese translation format
+  if (c.jp_headline || c.jp_body) {
+    const jpHeadline = c.jp_headline || "";
+    const jpHook = c.jp_hook || "";
+    const jpBody = c.jp_body || "";
+    const jpTags = (c.jp_hashtags || []).join(" ");
+    const jpFullCore = `${jpHeadline}\n\n${jpHook}\n\n${jpBody}`.trim();
+    const jpFullWithTags = jpTags ? `${jpFullCore}\n\n${jpTags}` : jpFullCore;
+    const jpCharCount = (jpHeadline + jpHook + jpBody).replace(/\s+/g, "").length;
+
+    const viHeadline = c.vi_headline || "";
+    const viHook = c.vi_hook || "";
+    const viBody = c.vi_body || "";
+    const viFull = `${viHeadline}\n\n${viHook}\n\n${viBody}`.trim();
+
+    area.innerHTML = `
+      <div class="ai-block" style="border-color: rgba(255, 51, 102, 0.45);">
+        <div class="ai-block-head" style="flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3>🇯🇵 Bản Tin Cực Sốc (Tiếng Nhật)</h3>
+            <span class="pill pill-rose">~${jpCharCount} chữ JP</span>
+            ${modelUsed ? `<span class="pill pill-ok">${escapeHtml(modelUsed)}</span>` : ""}
+          </div>
+          <button class="btn btn-primary btn-sm" id="copyJpAllBtn">📋 Copy Bản Tiếng Nhật</button>
+        </div>
+
+        <div class="script-part">
+          <span class="script-tag">Tiêu đề (Headline)</span>
+          <p class="pre-wrap" style="font-size:1.02rem; font-weight:800; color:#fff;">${escapeHtml(jpHeadline)}</p>
+        </div>
+
+        <div class="script-part">
+          <span class="script-tag">Hook mở đầu</span>
+          <div class="vi-desc-box shock-highlight" style="margin-top:2px; max-width:none; font-weight:600;">${escapeHtml(jpHook)}</div>
+        </div>
+
+        <div class="script-part">
+          <span class="script-tag">Nội dung giật tít (không lan man)</span>
+          <div class="pre-wrap" style="background:var(--surface-2); padding:12px 14px; border-radius:10px; border:1px solid var(--border); font-size:0.93rem; line-height:1.75; color:#f8fafc;">${escapeHtml(jpBody)}</div>
+        </div>
+
+        ${
+          jpTags
+            ? `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;">
+                <span class="small" style="color:#7dd3fc;">${escapeHtml(jpTags)}</span>
+                <button class="btn btn-ghost-sm" id="copyJpTagsBtn">Copy tags</button>
+               </div>`
+            : ""
+        }
+      </div>
+
+      <div class="ai-block" style="border-color: rgba(56, 189, 248, 0.38);">
+        <div class="ai-block-head" style="flex-wrap:wrap;">
+          <h3>🇻🇳 Bản Dịch Tiếng Việt (Đối Chiếu Dễ Hiểu)</h3>
+          <button class="btn btn-secondary btn-sm" id="copyViAllBtn">📋 Copy Bản Tiếng Việt</button>
+        </div>
+
+        <div class="script-part">
+          <span class="script-tag" style="background:var(--cyan-soft); color:#7dd3fc;">Tiêu đề (Tiếng Việt)</span>
+          <p class="pre-wrap" style="font-size:0.98rem; font-weight:700; color:#e0f2fe;">${escapeHtml(viHeadline)}</p>
+        </div>
+
+        <div class="script-part">
+          <span class="script-tag" style="background:var(--cyan-soft); color:#7dd3fc;">Hook mở đầu (Tiếng Việt)</span>
+          <div class="post-vi-box" style="margin-bottom:0; font-weight:600;">${escapeHtml(viHook)}</div>
+        </div>
+
+        <div class="script-part" style="margin-bottom:0;">
+          <span class="script-tag" style="background:var(--cyan-soft); color:#7dd3fc;">Nội dung chi tiết (Tiếng Việt)</span>
+          <div class="pre-wrap" style="background:var(--surface-2); padding:12px 14px; border-radius:10px; border:1px solid var(--border); color:#dbeafe; line-height:1.68;">${escapeHtml(viBody)}</div>
+        </div>
+      </div>
+
+      ${
+        c.fact_check_note
+          ? `<div class="fact-box"><strong>🛡 Lưu ý kiểm chứng:</strong> ${escapeHtml(c.fact_check_note)}</div>`
+          : ""
+      }
+    `;
+
+    document.getElementById("copyJpAllBtn")?.addEventListener("click", () => copyText(jpFullWithTags));
+    document.getElementById("copyJpTagsBtn")?.addEventListener("click", () => copyText(jpTags));
+    document.getElementById("copyViAllBtn")?.addEventListener("click", () => copyText(viFull));
+    return;
+  }
+
+  // Backward-compatible rendering for older saved history items
+  const script = c.tiktok_reels_script || {};
+  const fullVideoScript = `[MÔ TẢ NỘI DUNG]\n${script.vi_overview || ""}\n\n[HOOK 3 GIÂY]\n${script.hook_3s || ""}\n\n[LỜI THOẠI]\n${script.body_script || ""}`;
   area.innerHTML = `
     <div class="ai-block">
       <div class="ai-block-head">
-        <h3>🇻🇳 Mô Tả Chi Tiết Sự Việc Trên X Nhật</h3>
+        <h3>🇻🇳 Bản Cũ Đã Lưu</h3>
         ${modelUsed ? `<span class="pill pill-ok">${escapeHtml(modelUsed)}</span>` : ""}
       </div>
-      <div class="vi-desc-box shock-highlight" style="margin-top:0; max-width:none;">${escapeHtml(c.vietnamese_summary)}</div>
-      <p class="small muted" style="margin-top:8px;"><strong>Tâm điểm gây sốc / tranh cãi trên X:</strong> ${escapeHtml(c.why_trending_in_japan)}</p>
-    </div>
-
-    <div class="ai-block">
-      <div class="ai-block-head">
-        <h3>💬 Luồng Bình Luận Người Dùng X Nhật</h3>
-      </div>
-      <p class="pre-wrap">${escapeHtml(c.netizen_sentiment)}</p>
-    </div>
-
-    <div class="ai-block">
-      <div class="ai-block-head">
-        <h3>🔥 3 Góc Khai Thác Content Sốc & Tranh Cãi</h3>
-      </div>
-      ${(c.shock_angles || [])
-        .map(
-          (a) => `
-        <div class="angle-card">
-          <div class="angle-top">
-            <strong>${escapeHtml(a.angle_title)}</strong>
-            <span class="pill pill-rose">${escapeHtml(a.hook_type)} • ${a.viral_potential}/10</span>
-          </div>
-          ${a.vi_context_summary ? `<div class="post-vi-box" style="margin:6px 0;">🇻🇳 ${escapeHtml(a.vi_context_summary)}</div>` : ""}
-          <p class="small muted">${escapeHtml(a.explanation)}</p>
-        </div>
-      `
-        )
-        .join("")}
-    </div>
-
-    <div class="ai-block">
-      <div class="ai-block-head">
-        <h3>🎯 5 Tiêu Đề Giật Tít (Hooks)</h3>
-      </div>
-      ${(c.catchy_headlines || [])
-        .map(
-          (h, idx) => `
-        <div class="headline-row">
-          <span>${idx + 1}. ${escapeHtml(h)}</span>
-          <button class="btn btn-ghost-sm" data-copy-text="${escapeHtml(h)}">Copy</button>
-        </div>
-      `
-        )
-        .join("")}
-    </div>
-
-    <div class="ai-block">
-      <div class="ai-block-head">
-        <h3>🎬 Kịch Bản Video Ngắn 45-60s (TikTok / Reels / Shorts)</h3>
-        <button class="btn btn-secondary btn-sm" id="copyScriptBtn">Copy kịch bản</button>
-      </div>
-      ${
-        script.vi_overview
-          ? `<div class="script-part"><span class="script-tag">Mô tả nội dung clip</span><div class="post-vi-box" style="margin-bottom:0;">${escapeHtml(script.vi_overview)}</div></div>`
-          : ""
-      }
-      <div class="script-part">
-        <span class="script-tag">Hook 3 giây đầu</span>
-        <p class="pre-wrap"><strong>${escapeHtml(script.hook_3s)}</strong></p>
-      </div>
-      <div class="script-part">
-        <span class="script-tag">Gợi ý hình ảnh / B-roll</span>
-        <p class="pre-wrap muted">${escapeHtml(script.visual_cue)}</p>
-      </div>
-      <div class="script-part">
-        <span class="script-tag">Lời thoại chính</span>
-        <p class="pre-wrap">${escapeHtml(script.body_script)}</p>
-      </div>
-      <div class="script-part">
-        <span class="script-tag">CTA kéo bình luận</span>
-        <p class="pre-wrap" style="color:#7dd3fc;">${escapeHtml(script.cta_comment_bait)}</p>
-      </div>
-    </div>
-
-    <div class="ai-block">
-      <div class="ai-block-head">
-        <h3>📘 Bài Đăng Facebook / Fanpage</h3>
-        <button class="btn btn-secondary btn-sm" id="copyFbBtn">Copy bài FB</button>
-      </div>
-      <div class="pre-wrap">${escapeHtml(c.facebook_post)}</div>
-    </div>
-
-    <div class="ai-block">
-      <div class="ai-block-head">
-        <h3>🧵 Chuỗi Thread X / Threads</h3>
-        <button class="btn btn-secondary btn-sm" id="copyThreadBtn">Copy Thread</button>
-      </div>
-      ${(c.x_thread || [])
-        .map((t, idx) => `<div class="thread-item"><strong>${idx + 1}/</strong> ${escapeHtml(t)}</div>`)
-        .join("")}
-    </div>
-
-    <div class="ai-block">
-      <div class="ai-block-head">
-        <h3>#️⃣ Hashtags Gợi Ý</h3>
-        <button class="btn btn-secondary btn-sm" id="copyTagsBtn">Copy tags</button>
-      </div>
-      <p class="small" style="color:#7dd3fc;">${escapeHtml(hashtagsStr)}</p>
-    </div>
-
-    <div class="fact-box">
-      <strong>🛡 Lưu ý kiểm chứng (Fact-check):</strong> ${escapeHtml(c.fact_check_note)}
+      <div class="vi-desc-box shock-highlight" style="margin-top:0; max-width:none;">${escapeHtml(c.vietnamese_summary || "")}</div>
+      <p class="pre-wrap" style="margin-top:10px;">${escapeHtml(fullVideoScript)}</p>
     </div>
   `;
-
-  document.getElementById("copyScriptBtn")?.addEventListener("click", () => copyText(fullVideoScript));
-  document.getElementById("copyFbBtn")?.addEventListener("click", () => copyText(c.facebook_post || ""));
-  document.getElementById("copyThreadBtn")?.addEventListener("click", () => copyText(fullThread));
-  document.getElementById("copyTagsBtn")?.addEventListener("click", () => copyText(hashtagsStr));
 }
 
 // --- Settings Modal ---

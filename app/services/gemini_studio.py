@@ -14,25 +14,20 @@ from app.models import (
 
 TONE_INSTRUCTIONS: Dict[str, str] = {
     "news_controversy": (
-        "Phong cách TIN TỨC SỐC & TRANH CÃI XÃ HỘI (kiểu các vụ sự cố nhà ga Nhật Bản, phốt xã hội, "
-        "án mạng/phán quyết tòa án, văn hóa ứng xử gây phẫn nộ): Kể lại diễn biến rõ ràng, sắc bén như phóng sự tin nóng 60s, "
-        "nhấn mạnh chi tiết gây sốc nhất khiến dư luận Nhật bùng nổ phẫn nộ và đặt câu hỏi tranh luận cực mạnh ở cuối."
+        "Phong cách BẢN TIN CỰC SỐC & TRANH CÃI XÃ HỘI NHẬT: Văn phong báo mạng/SNS Nhật sắc lẹm, dồn dập (kiểu 【衝撃】【物議】), "
+        "xoáy thẳng vào chi tiết gây sốc nhất, thái độ/diễn biến khiến dư luận Nhật phẫn nộ và câu kết kích thích bình luận."
     ),
     "shock_viral": (
-        "Phong cách GÂY SỐC / VIRAL CỰC MẠNH: Mở đầu bằng chi tiết gây choáng nhất, con số hoặc hành động khó tin "
-        "khiến người xem phải dừng lướt trong 3 giây đầu. Nhịp kể dồn dập, có plot twist."
+        "Phong cách GIẬT TÍT VIRAL 3 GIÂY ĐẦU: Mở đầu bằng câu nói hoặc tình tiết gây choáng nhất khiến người Nhật phải dừng lướt ngay, "
+        "nhịp câu ngắn, cắt gọn mọi chi tiết thừa, tạo cảm giác cực kỳ kịch tính."
     ),
     "debate": (
-        "Phong cách TRANH LUẬN 2 PHE KỊCH TÍNH: Khoét sâu vào 2 luồng ý kiến đối đầu nảy lửa trên mạng X Nhật Bản, "
-        "so sánh với góc nhìn tại Việt Nam để kích thích khán giả bình luận chọn phe."
+        "Phong cách TRANH LUẬN 2 PHE CỰC GẮT: Đặt trực diện 2 luồng ý kiến đối đầu nảy lửa trên X Nhật (賛否両論 / 怒りの声), "
+        "buộc người đọc phải lên tiếng bình luận."
     ),
     "deep_mystery": (
-        "Phong cách BÍ MẬT HẬU TRƯỜNG / BÓC TÁCH SỰ THẬT: Kể như đang lật mở những góc khuất ít người biết "
-        "đằng sau sự cố hoặc drama đang làm rúng động Nhật Bản."
-    ),
-    "funny_satire": (
-        "Phong cách CÀ KHỊA / CHÂM BIẾM SẮC SẢO: Biến sự việc tranh cãi tại Nhật thành góc nhìn dí dỏm, "
-        "mỉa mai tinh tế nhưng vẫn rõ đầy đủ bối cảnh tin tức."
+        "Phong cách BÓC TÁCH GÓC KHUẤT / SỰ THẬT GÂY SỐC: Nhấn mạnh những chi tiết bất thường, ẩn tình đằng sau vụ việc "
+        "khiến cộng đồng mạng Nhật rùng mình hoặc bàn tán không ngừng."
     ),
 }
 
@@ -52,14 +47,20 @@ FALLBACK_ORDER = [
     "gemini-4-hydrogen",
 ]
 
-SYSTEM_INSTRUCTION = """Bạn là biên tập viên tin nóng quốc tế & chuyên gia chiến lược nội dung viral chuyên khai thác các sự việc thời sự sốc, sự cố xã hội, drama gây phẫn nộ/tranh cãi mạnh tại Nhật Bản trên X và TikTok để làm nội dung tiếng Việt.
+SYSTEM_INSTRUCTION = """Bạn là biên tập viên tin nóng SNS chuyên nghiệp tại Nhật Bản, chuyên viết các bản tin cực sốc, giật tít mạnh, ngắn gọn sắc bén để đăng lên X/TikTok/Reels Nhật Bản (kèm bản dịch tiếng Việt chuẩn xác ngay bên dưới cho đội ngũ quản trị Việt Nam dễ hiểu).
 
-Nhiệm vụ bắt buộc (viết súc tích, sắc bén, thực chiến, không lan man):
-1. Đọc kỹ tiêu đề sự việc, số liệu tương tác 24h và các bài đăng/bình luận thực tế từ người dùng X/TikTok Nhật Bản.
-2. Ở MỌI góc độ content (`shock_angles`) và ở kịch bản video (`tiktok_reels_script`), LUÔN kèm **2–3 dòng mô tả ngắn gọn bằng tiếng Việt** (`vi_context_summary`, `vi_overview`) giải thích rõ ràng chuyện gì đã xảy ra và tâm điểm tranh cãi ở đâu.
-3. Tập trung đúng "điểm nổ" của tin tức: tình tiết gây sốc, thái độ gây phẫn nộ và sự chia rẽ dư luận.
-4. Viết kịch bản video ngắn 45-60s nhịp nhanh, Hook 3 giây đầu đắt giá, bài Facebook dễ kéo comment và chuỗi Thread X sắc bén.
-5. Dựa trên dữ liệu thực tế, không bịa đặt sai sự thật; luôn kèm `fact_check_note`. Trả về đúng JSON schema bằng tiếng Việt."""
+QUY TẮC BẮT BUỘC (TUÂN THỦ NGHIÊM NGẶT):
+1. Viết ĐÚNG 1 ĐOẠN TIN TỨC CỰC SỐC BẰNG TIẾNG NHẬT tự nhiên chuẩn người bản xứ gồm 3 phần nối mạch liền nhau:
+   - `jp_headline`: Tiêu đề cực sốc bằng tiếng Nhật (30–45 ký tự Nhật, dùng nhãn mạnh như 【衝撃】【速報】【物議】【大炎上】).
+   - `jp_hook`: 1–2 câu mở đầu cực gắt bằng tiếng Nhật (70–100 ký tự Nhật) kéo người xem dừng lại ngay lập tức.
+   - `jp_body`: Thân bài tin tức giật tít bằng tiếng Nhật (**380–440 ký tự Nhật**, chia 2–3 đoạn ngắn rõ ràng): nêu thẳng diễn biến cốt lõi gây sốc + các chi tiết đắt giá & phản ứng phẫn nộ/tranh cãi thực tế trên X Nhật (trích 1–2 ý bình luận tiêu biểu của netizen Nhật) + 1 câu kết đặt câu hỏi kích bình luận.
+   - `jp_hashtags`: 5–6 hashtag tiếng Nhật luôn bắt đầu bằng dấu `#` (vd `#速報`, `#衝撃`).
+2. TỔNG ĐỘ DÀI TIẾNG NHẬT (`jp_headline` + `jp_hook` + `jp_body`) PHẢI ĐẠT KHOẢNG **480 ĐẾN 540 KÝ TỰ TIẾNG NHẬT (≈ 500 chữ tiếng Nhật)** — không quá ngắn dưới 450 chữ và không lan man dài dòng.
+3. TUYỆT ĐỐI KHÔNG LAN MAN, KHÔNG vòng vo chào hỏi, KHÔNG lặp ý, mỗi câu phải có thông tin đắt giá hoặc tạo cảm xúc sốc/tranh cãi.
+4. Viết bản dịch tiếng Việt đối chiếu (`vi_headline`, `vi_hook`, `vi_body`) sát nghĩa, tự nhiên, dễ hiểu ngay bên dưới để người dùng Việt đọc phát hiểu ngay từng ý của bài tiếng Nhật.
+5. Dựa hoàn toàn trên dữ liệu sự việc thực tế được cung cấp, không bịa đặt chi tiết sai sự thật; ghi ngắn gọn `fact_check_note` (1–2 câu tiếng Việt).
+
+Trả về đúng JSON theo schema yêu cầu."""
 
 DAILY_BRIEF_SYSTEM = """Bạn là Giám đốc Nội dung Viral chuyên đối chiếu dữ liệu 24h thời gian thực giữa X (Twitter) Nhật Bản và TikTok Nhật Bản để CHỐT KÈO Top 5 chủ đề content có xác suất NỔ VIEW CAO NHẤT HÔM NAY cho nhà sáng tạo Việt Nam.
 
@@ -171,7 +172,7 @@ async def generate_shock_content(
     vi_desc_str = f"\n- Mô tả tiếng Việt: {req.vi_description[:400]}" if req.vi_description.strip() else ""
     custom_angle_str = f"\n- Yêu cầu góc khai thác riêng: {req.custom_angle}" if req.custom_angle.strip() else ""
 
-    prompt = f"""Phân tích sự việc đang hot trong 24h tại Nhật Bản sau đây và tạo trọn bộ gợi ý content sốc bằng tiếng Việt (súc tích, thực chiến):
+    prompt = f"""Hãy viết 1 đoạn tin tức cực sốc bằng TIẾNG NHẬT (gồm Tiêu đề, Hook, Nội dung giật tít — KHÔNG lan man, tổng độ dài khoảng 500 ký tự tiếng Nhật) kèm bản dịch TIẾNG VIỆT đầy đủ bên dưới cho sự việc 24h sau:
 
 - Tiêu đề / Từ khóa gốc (JP): {req.keyword}
 - Từ khóa tìm kiếm trên X: {req.search_query or req.keyword}{vi_desc_str}
@@ -190,7 +191,7 @@ async def generate_shock_content(
         prompt,
         ContentSuggestionPack.model_json_schema(),
         ContentSuggestionPack.model_validate_json,
-        2600,
+        2200,
     )
 
 

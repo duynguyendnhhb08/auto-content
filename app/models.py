@@ -150,34 +150,16 @@ class TrendDetailResponse(BaseModel):
 
 # --- Gemini AI Structured Content Models ---
 
-class ShockAngle(BaseModel):
-    angle_title: str = Field(description="Tên góc độ khai thác content sốc/tranh cãi ngắn gọn, sắc bén bằng tiếng Việt.")
-    hook_type: str = Field(description="Loại hook: vd 'Tin sốc xã hội', 'Tranh cãi nảy lửa', 'Phẫn nộ cộng đồng X', 'Cảnh báo thực tế', 'Bí mật hậu trường'.")
-    viral_potential: int = Field(description="Điểm tiềm năng viral từ 1 đến 10.")
-    vi_context_summary: str = Field(description="2-3 dòng tiếng Việt mô tả rõ nội dung cốt lõi của sự việc theo góc độ này.")
-    explanation: str = Field(description="Giải thích vì sao góc độ này dễ kéo view và kích thích bình luận tranh luận mạnh.")
-
-
-class ShortVideoScript(BaseModel):
-    vi_overview: str = Field(description="2-3 dòng tiếng Việt tóm tắt nhanh nội dung clip này sẽ nói về sự việc gì.")
-    hook_3s: str = Field(description="Câu mở đầu 3 giây cực sốc, giữ chân người xem ngay lập tức.")
-    visual_cue: str = Field(description="Gợi ý hình ảnh / B-roll / ảnh bài X / chữ chạy trên màn hình.")
-    body_script: str = Field(description="Nội dung kịch bản lời thoại 45-60 giây súc tích, nhịp nhanh, có cao trào/tình tiết gây sốc.")
-    cta_comment_bait: str = Field(description="Câu kết thúc đặt vấn đề tranh luận khiến người xem phải để lại bình luận.")
-
-
 class ContentSuggestionPack(BaseModel):
     topic_keyword: str = Field(description="Từ khóa/tiêu đề sự việc gốc trên X/TikTok Nhật.")
-    vietnamese_summary: str = Field(description="Mô tả chi tiết, dễ hiểu bằng tiếng Việt (3-5 dòng) về sự việc đang gây bão tại Nhật.")
-    why_trending_in_japan: str = Field(description="Lý do cụ thể khiến vụ việc/tin tức này gây sốc hoặc chia rẽ tranh cãi dữ dội tại Nhật Bản.")
-    netizen_sentiment: str = Field(description="Phân tích luồng bình luận thực tế của người dùng X/TikTok Nhật (phe phẫn nộ, phe phản biện, bình luận nổi bật dịch sang tiếng Việt).")
-    shock_angles: List[ShockAngle] = Field(description="3 góc độ khai thác content tin tức sốc / tranh cãi mạnh xoay quanh sự việc này.")
-    catchy_headlines: List[str] = Field(description="5 tiêu đề giật tít mạnh, đậm chất tin nóng/drama xã hội.")
-    tiktok_reels_script: ShortVideoScript = Field(description="Kịch bản video ngắn TikTok / Reels / Shorts hoàn chỉnh 45-60 giây.")
-    facebook_post: str = Field(description="Bài đăng Facebook/Fanpage hoàn chỉnh có 2-3 dòng mở đầu mô tả sự việc, phân tích góc nhìn tranh cãi và câu hỏi kéo comment.")
-    x_thread: List[str] = Field(description="Chuỗi 3-4 bài đăng ngắn dạng Thread trên X/Threads bằng tiếng Việt.")
-    hashtags: List[str] = Field(description="8-10 hashtag tiếng Việt và tiếng Nhật phù hợp.")
-    fact_check_note: str = Field(description="Lưu ý kiểm chứng thông tin để làm content tin sốc/tranh cãi nhưng chính xác, không vi phạm chính sách nền tảng.")
+    jp_headline: str = Field(description="Tiêu đề tin tức cực sốc bằng tiếng Nhật, ngắn gọn, giật tít mạnh (vd bắt đầu bằng 【衝撃】 hoặc 【物議】).")
+    jp_hook: str = Field(description="Câu hook mở đầu 1-2 câu cực sốc bằng tiếng Nhật khiến người đọc/người xem dừng lại ngay lập tức.")
+    jp_body: str = Field(description="Nội dung chính của bản tin giật tít bằng tiếng Nhật, viết cực kỳ súc tích, không lan man, đi thẳng vào diễn biến sốc và phản ứng tranh cãi của dư luận Nhật, kết thúc bằng 1 câu chốt gây suy ngẫm/tranh luận. Độ dài phần nội dung + tiêu đề + hook tổng khoảng 450-550 ký tự tiếng Nhật.")
+    jp_hashtags: List[str] = Field(description="5-7 hashtag tiếng Nhật phù hợp trend X/TikTok Nhật.")
+    vi_headline: str = Field(description="Bản dịch tiếng Việt sát nghĩa, giật tít mạnh của jp_headline.")
+    vi_hook: str = Field(description="Bản dịch tiếng Việt sát nghĩa của jp_hook.")
+    vi_body: str = Field(description="Bản dịch tiếng Việt sát nghĩa, dễ hiểu toàn bộ nội dung jp_body bên trên.")
+    fact_check_note: str = Field(description="1-2 câu ngắn bằng tiếng Việt lưu ý kiểm chứng thông tin chính xác trước khi đăng.")
 
 
 class DailyPickAI(BaseModel):
