@@ -211,7 +211,7 @@ class GenerateContentRequest(BaseModel):
 
 class AppSettings(BaseModel):
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-4-hydrogen"
+    gemini_model: str = "gemini-3.5-flash-lite"
     x_provider: str = "none"  # none | twitterapi_io | x_official | rapidapi | apify
     twitterapi_io_key: str = ""
     x_bearer_token: str = ""

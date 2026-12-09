@@ -323,12 +323,13 @@
           <label class="field-label">Gemini API Key</label>
           <input type="password" id="setGeminiKey" class="input-full" placeholder="Nhập AIza... (để trống nếu giữ nguyên key cũ)" />
 
-          <label class="field-label" style="margin-top: 10px;">Model Gemini</label>
+          <label class="field-label" style="margin-top: 10px;">Model Gemini (tự chuyển dự phòng khi quá tải 503)</label>
           <select id="setGeminiModel" class="select-full">
-            <option value="gemini-4-hydrogen">gemini-4-hydrogen (Khuyên dùng — Nhanh & sắc bén)</option>
-            <option value="gemini-4-neon">gemini-4-neon (Mạnh nhất cho phân tích sâu)</option>
-            <option value="gemini-4-argon">gemini-4-argon (Cân bằng hiệu năng cao)</option>
-            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Siêu nhanh, tiết kiệm nhất)</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Khuyên dùng — Siêu nhanh 5–10s, ổn định nhất)</option>
+            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Siêu tốc độ, dự phòng cực tốt)</option>
+            <option value="gemini-4-argon">gemini-4-argon (Phân tích sâu hơn, cân bằng)</option>
+            <option value="gemini-4-hydrogen">gemini-4-hydrogen (Suy luận mạnh, hay quá tải giờ cao điểm)</option>
+            <option value="gemini-4-neon">gemini-4-neon (Mạnh nhất, tốc độ chậm hơn)</option>
           </select>
         </div>
 
