@@ -830,6 +830,7 @@ async function triggerGeminiGeneration() {
       search_query: state.activeTrend.search_query || "",
       vi_description: state.activeTrend.vi_description || "",
       tone: state.selectedTone,
+      target_jp_chars: Number(document.getElementById("targetJpCharsSelect")?.value || 550),
       custom_angle: document.getElementById("customAngleInput").value.trim(),
       posts: state.activeDetail?.posts || [],
       tweet_volume: state.activeTrend.tweet_volume || 0,

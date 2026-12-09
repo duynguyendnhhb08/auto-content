@@ -184,6 +184,7 @@ class GenerateContentRequest(BaseModel):
     search_query: str = ""
     vi_description: str = ""
     tone: str = "news_controversy"
+    target_jp_chars: int = 550
     custom_angle: str = ""
     posts: List[XPostItem] = Field(default_factory=list)
     tweet_volume: int = 0

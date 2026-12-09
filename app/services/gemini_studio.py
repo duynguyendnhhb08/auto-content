@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Dict, List
 
 from google import genai
@@ -39,7 +40,6 @@ ALLOWED_MODELS = {
     "gemini-4-neon",
 }
 
-# Ordered high-availability fallback chain if the preferred model returns 503/429/timeout
 FALLBACK_ORDER = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
@@ -47,18 +47,22 @@ FALLBACK_ORDER = [
     "gemini-4-hydrogen",
 ]
 
-SYSTEM_INSTRUCTION = """Bạn là biên tập viên tin nóng SNS chuyên nghiệp tại Nhật Bản, chuyên viết các bản tin cực sốc, giật tít mạnh, ngắn gọn sắc bén để đăng lên X/TikTok/Reels Nhật Bản (kèm bản dịch tiếng Việt chuẩn xác ngay bên dưới cho đội ngũ quản trị Việt Nam dễ hiểu).
+SYSTEM_INSTRUCTION = """Bạn là biên tập viên tin nóng SNS hàng đầu tại Nhật Bản, chuyên viết các bản tin cực sốc, giật tít mạnh, sắc bén để đăng lên X/TikTok/Reels/YouTube Shorts Nhật Bản (kèm bản dịch tiếng Việt chuẩn xác ngay bên dưới).
 
-QUY TẮC BẮT BUỘC (TUÂN THỦ NGHIÊM NGẶT):
-1. Viết ĐÚNG 1 ĐOẠN TIN TỨC CỰC SỐC BẰNG TIẾNG NHẬT tự nhiên chuẩn người bản xứ gồm 3 phần nối mạch liền nhau:
-   - `jp_headline`: Tiêu đề cực sốc bằng tiếng Nhật (30–45 ký tự Nhật, dùng nhãn mạnh như 【衝撃】【速報】【物議】【大炎上】).
-   - `jp_hook`: 1–2 câu mở đầu cực gắt bằng tiếng Nhật (70–100 ký tự Nhật) kéo người xem dừng lại ngay lập tức.
-   - `jp_body`: Thân bài tin tức giật tít bằng tiếng Nhật (**380–440 ký tự Nhật**, chia 2–3 đoạn ngắn rõ ràng): nêu thẳng diễn biến cốt lõi gây sốc + các chi tiết đắt giá & phản ứng phẫn nộ/tranh cãi thực tế trên X Nhật (trích 1–2 ý bình luận tiêu biểu của netizen Nhật) + 1 câu kết đặt câu hỏi kích bình luận.
+QUY TẮC BẮT BUỘC (TUÂN THỦ NGHIÊM NGẶT VỀ ĐỘ DÀI & CHẤT LƯỢNG):
+1. Viết ĐÚNG 1 BẢN TIN CỰC SỐC BẰNG TIẾNG NHẬT tự nhiên chuẩn người bản xứ gồm 3 phần:
+   - `jp_headline`: Tiêu đề cực sốc bằng tiếng Nhật (30–48 ký tự Nhật, dùng nhãn mạnh như 【衝撃】【速報】【物議】【大炎上】).
+   - `jp_hook`: 2 câu mở đầu cực gắt bằng tiếng Nhật (85–115 ký tự Nhật) kéo người xem dừng lại ngay lập tức.
+   - `jp_body`: Thân bài tin tức giật tít bằng tiếng Nhật, BẮT BUỘC chia thành **4 đoạn ngắn sắc bén cách nhau bằng dòng trống** (TUYỆT ĐỐI không viết 1 đoạn cụt lủn!):
+     * Đoạn 1 (Diễn biến chấn động): Kể thẳng sự việc cốt lõi vừa xảy ra, địa điểm/thời điểm/nhân vật và tình tiết gây sốc nhất (~130–165 chữ Nhật).
+     * Đoạn 2 (Chi tiết đắt giá / Điểm bất thường): Đào sâu tình tiết khiến dư luận bức xúc, hoang mang hoặc nghi vấn (~130–165 chữ Nhật).
+     * Đoạn 3 (Cơn bão phản ứng trên X Nhật): Nêu sức lan tỏa và trích dẫn 2–3 phản ứng/bình luận gay gắt tiêu biểu của netizen Nhật trong dấu 「...」 (~130–165 chữ Nhật).
+     * Đoạn 4 (Chốt vấn đề & Câu hỏi tranh luận): Nêu hệ lụy xã hội và 1 câu hỏi sắc bén kéo người đọc để lại bình luận (~75–100 chữ Nhật).
    - `jp_hashtags`: 5–6 hashtag tiếng Nhật luôn bắt đầu bằng dấu `#` (vd `#速報`, `#衝撃`).
-2. TỔNG ĐỘ DÀI TIẾNG NHẬT (`jp_headline` + `jp_hook` + `jp_body`) PHẢI ĐẠT KHOẢNG **480 ĐẾN 540 KÝ TỰ TIẾNG NHẬT (≈ 500 chữ tiếng Nhật)** — không quá ngắn dưới 450 chữ và không lan man dài dòng.
-3. TUYỆT ĐỐI KHÔNG LAN MAN, KHÔNG vòng vo chào hỏi, KHÔNG lặp ý, mỗi câu phải có thông tin đắt giá hoặc tạo cảm xúc sốc/tranh cãi.
-4. Viết bản dịch tiếng Việt đối chiếu (`vi_headline`, `vi_hook`, `vi_body`) sát nghĩa, tự nhiên, dễ hiểu ngay bên dưới để người dùng Việt đọc phát hiểu ngay từng ý của bài tiếng Nhật.
-5. Dựa hoàn toàn trên dữ liệu sự việc thực tế được cung cấp, không bịa đặt chi tiết sai sự thật; ghi ngắn gọn `fact_check_note` (1–2 câu tiếng Việt).
+2. ĐỘ DÀI THỰC TẾ: Tổng số ký tự tiếng Nhật (`jp_headline` + `jp_hook` + `jp_body`, không tính dấu cách) PHẢI ĐẠT ĐÚNG MỤC TIÊU NGƯỜI DÙNG CHỌN (mặc định **530–660 ký tự tiếng Nhật**, KHÔNG viết ngắn dưới 500 chữ!).
+3. KHÔNG LAN MAN: Dù đủ độ dài 530–660 chữ nhưng mỗi câu đều dày thông tin, nhịp dồn dập, không chào hỏi rườm rà, không lặp ý sáo rỗng.
+4. Viết bản dịch tiếng Việt (`vi_headline`, `vi_hook`, `vi_body`) đầy đủ, sát từng đoạn tiếng Nhật bên trên để người dùng Việt đọc dễ hiểu 100%.
+5. Dựa trên dữ liệu thực tế được cung cấp, không bịa đặt sai sự thật; ghi ngắn gọn `fact_check_note` (1–2 câu tiếng Việt).
 
 Trả về đúng JSON theo schema yêu cầu."""
 
@@ -112,7 +116,7 @@ def _call_with_fallback_sync(
     prompt: str,
     schema: dict,
     validator,
-    max_tokens: int = 2600,
+    max_tokens: int = 2800,
 ):
     client = genai.Client(api_key=api_key, http_options={"timeout": 28000})
     chain = _build_model_chain(preferred_model)
@@ -145,6 +149,11 @@ def _call_with_fallback_sync(
     raise RuntimeError(f"Tất cả các model Gemini đều đang quá tải: {last_err}")
 
 
+def _count_jp_chars(pack: ContentSuggestionPack) -> int:
+    combined = f"{pack.jp_headline}{pack.jp_hook}{pack.jp_body}"
+    return len(re.sub(r"\s+", "", combined))
+
+
 async def generate_shock_content(
     req: GenerateContentRequest,
     settings: AppSettings,
@@ -156,6 +165,9 @@ async def generate_shock_content(
 
     preferred = settings.gemini_model if settings.gemini_model in ALLOWED_MODELS else "gemini-3.5-flash-lite"
     tone_desc = TONE_INSTRUCTIONS.get(req.tone, TONE_INSTRUCTIONS["news_controversy"])
+    target_chars = max(350, min(900, int(req.target_jp_chars or 550)))
+    min_chars = max(320, target_chars - 50)
+    max_chars = target_chars + 130
 
     posts_block_lines = []
     for idx, p in enumerate(req.posts[:8], start=1):
@@ -172,7 +184,7 @@ async def generate_shock_content(
     vi_desc_str = f"\n- Mô tả tiếng Việt: {req.vi_description[:400]}" if req.vi_description.strip() else ""
     custom_angle_str = f"\n- Yêu cầu góc khai thác riêng: {req.custom_angle}" if req.custom_angle.strip() else ""
 
-    prompt = f"""Hãy viết 1 đoạn tin tức cực sốc bằng TIẾNG NHẬT (gồm Tiêu đề, Hook, Nội dung giật tít — KHÔNG lan man, tổng độ dài khoảng 500 ký tự tiếng Nhật) kèm bản dịch TIẾNG VIỆT đầy đủ bên dưới cho sự việc 24h sau:
+    prompt = f"""Hãy viết 1 bài tin tức cực sốc bằng TIẾNG NHẬT (gồm Tiêu đề, Hook, và Thân bài 4 đoạn sắc bén — KHÔNG lan man) với TỔNG ĐỘ DÀI TIẾNG NHẬT BẮT BUỘC TỪ **{min_chars} ĐẾN {max_chars} KÝ TỰ TIẾNG NHẬT** (mục tiêu ~{target_chars} chữ Nhật), kèm bản dịch TIẾNG VIỆT đầy đủ từng đoạn ngay bên dưới cho sự việc 24h sau:
 
 - Tiêu đề / Từ khóa gốc (JP): {req.keyword}
 - Từ khóa tìm kiếm trên X: {req.search_query or req.keyword}{vi_desc_str}
@@ -183,7 +195,7 @@ async def generate_shock_content(
 {posts_context}
 """
 
-    return await asyncio.to_thread(
+    pack, model_used = await asyncio.to_thread(
         _call_with_fallback_sync,
         settings.gemini_api_key,
         preferred,
@@ -191,8 +203,45 @@ async def generate_shock_content(
         prompt,
         ContentSuggestionPack.model_json_schema(),
         ContentSuggestionPack.model_validate_json,
-        2200,
+        2800,
     )
+
+    # Automatic length guardrail: if Gemini under-counted Japanese characters, run 1 fast expansion pass!
+    actual_len = _count_jp_chars(pack)
+    if actual_len < min_chars:
+        expand_prompt = f"""Bản nháp tiếng Nhật dưới đây hiện mới dài {actual_len} ký tự, CHƯA ĐẠT độ dài tối thiểu {min_chars} ký tự tiếng Nhật (cần đạt khoảng {target_chars}–{max_chars} ký tự tiếng Nhật).
+
+Hãy viết lại bản tin sâu sắc, giàu chi tiết và kịch tính hơn:
+- Giữ nguyên Tiêu đề sắc bén và Hook mở đầu cực gắt.
+- Mở rộng `jp_body` đủ **4 đoạn ngắn dồn dập** (bổ sung diễn biến cụ thể từ dữ liệu, góc nhìn bất thường gây phẫn nộ, trích dẫn 2–3 câu bình luận gay gắt của netizen Nhật trong 「...」 và câu chốt tranh luận) sao cho TỔNG ĐỘ DÀI TIẾNG NHẬT (`jp_headline` + `jp_hook` + `jp_body`) đạt đúng **{target_chars}–{max_chars} ký tự tiếng Nhật** (tuyệt đối không lan man sáo rỗng).
+- Cập nhật bản dịch tiếng Việt (`vi_headline`, `vi_hook`, `vi_body`) khớp đầy đủ từng đoạn.
+
+=== BẢN NHÁP HIỆN TẠI ({actual_len} chữ JP — QUÁ NGẮN) ===
+HEADLINE: {pack.jp_headline}
+HOOK: {pack.jp_hook}
+BODY:
+{pack.jp_body}
+
+=== DỮ LIỆU GỐC ===
+{posts_context}
+"""
+        try:
+            expanded_pack, model_used = await asyncio.to_thread(
+                _call_with_fallback_sync,
+                settings.gemini_api_key,
+                model_used,
+                SYSTEM_INSTRUCTION,
+                expand_prompt,
+                ContentSuggestionPack.model_json_schema(),
+                ContentSuggestionPack.model_validate_json,
+                3200,
+            )
+            if _count_jp_chars(expanded_pack) > actual_len:
+                pack = expanded_pack
+        except Exception:
+            pass
+
+    return pack, model_used
 
 
 async def generate_daily_explosion_brief(
