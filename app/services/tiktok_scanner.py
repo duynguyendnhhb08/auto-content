@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from datetime import datetime, timezone
@@ -20,6 +21,10 @@ TIKTOK_HEADERS = {
 }
 
 AD_MARKERS = ("#ad", "#pr", "#プロモーション", "#広告", "ディズニープラス", "sponsored")
+
+# In-memory cache of last good 24h TikTok videos (15 min TTL) if TikWM has a brief outage
+_LAST_GOOD_TIKTOK: Tuple[float, List[TikTokVideoItem]] = (0.0, [])
+_CACHE_TTL_SEC = 900.0
 
 
 def _has_japanese(text: str) -> bool:
@@ -57,30 +62,45 @@ async def fetch_tiktok_japan_videos(
     top_x_keywords: List[str] | None = None,
 ) -> Tuple[List[TikTokVideoItem], List[str]]:
     """
-    Scans real-time TikTok Japan trending videos:
-    1) Live TikTok Japan Regional Trending Feed (free, real play_count/comment_count/share_count/likes).
-    2) Optional Apify (clockworks/tiktok-scraper) or RapidAPI TikTok keyword cross-search when keys exist.
-    Filters out #ad / #PR sponsored videos and translates every video into 2-3 clear Vietnamese lines.
+    Scans real-time TikTok Japan trending videos strictly within the last 24 hours:
+    - Uses per-attempt retry + 16s timeout so a momentary TikWM ReadTimeout never aborts the scan.
+    - Respects 1.2s spacing between passes to avoid rate-limit stalls.
+    - Filters out #ad/#PR and any video older than 24h.
+    - Translates every video into 2-3 clear Vietnamese lines.
     """
+    global _LAST_GOOD_TIKTOK
     warnings: List[str] = []
     videos: List[TikTokVideoItem] = []
     seen_ids = set()
     now_ts = time.time()
+    last_err = ""
+    success_passes = 0
 
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        # 1. Live TikTok Japan regional feed via TikWM — STRICTLY filter videos published within the last 24 hours!
-        try:
-            for _attempt in range(3):
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(connect=10.0, read=16.0, write=10.0, pool=10.0),
+        follow_redirects=True,
+    ) as client:
+        # Up to 3 resilient attempts (retries automatically on ReadTimeout/5xx)
+        for attempt in range(3):
+            if attempt > 0:
+                await asyncio.sleep(1.3)
+            try:
                 resp = await client.get(
                     "https://www.tikwm.com/api/feed/list",
                     params={"region": "JP", "count": "20"},
                     headers=TIKTOK_HEADERS,
-                    timeout=25.0,
                 )
                 resp.raise_for_status()
                 payload = resp.json()
+                if payload.get("code") not in (0, None):
+                    last_err = f"TikWM code={payload.get('code')} ({payload.get('msg') or 'rate limit'})"
+                    continue
                 raw_list = payload.get("data") or []
+                if not raw_list:
+                    last_err = "TikWM trả về danh sách trống"
+                    continue
 
+                success_passes += 1
                 for it in raw_list:
                     vid = str(it.get("video_id") or "")
                     if not vid or vid in seen_ids:
@@ -113,7 +133,10 @@ async def fetch_tiktok_japan_videos(
                     vph = int(plays / max(hours_ago, 0.5)) if plays > 0 else 0
 
                     is_sh, tags, bonus, _ = classify_x_shock_news(f"{title} {handle}", from_shock_query=False)
-                    news_markers = ("news", "ニュース", "速報", "知らなきゃ", "知らないと", "ヤバい", "衝撃", "注意", "実態", "裏話", "裁判", "事件", "駅")
+                    news_markers = (
+                        "news", "ニュース", "速報", "知らなきゃ", "知らないと", "ヤバい",
+                        "衝撃", "注意", "実態", "裏話", "裁判", "事件", "駅",
+                    )
                     if any(m in (title + " " + handle).lower() for m in news_markers):
                         is_sh = True
                         bonus = max(bonus, 18.0)
@@ -144,12 +167,15 @@ async def fetch_tiktok_japan_videos(
                             source="tiktok_jp_feed_24h",
                         )
                     )
+
                 if len(videos) >= 8:
                     break
-        except Exception as exc:
-            warnings.append(f"Không quét được TikTok Japan Feed (24h): {exc}")
+            except Exception as exc:
+                err_detail = str(exc).strip() or type(exc).__name__
+                last_err = f"{type(exc).__name__}: {err_detail}" if type(exc).__name__ not in err_detail else err_detail
+                continue
 
-        # 2. Optional: If Apify token is configured, cross-search top X shock keyword directly on TikTok!
+        # Optional: If Apify token is configured, cross-search top X shock keyword directly on TikTok!
         if settings.apify_api_token and top_x_keywords:
             try:
                 kw = top_x_keywords[0]
@@ -164,6 +190,9 @@ async def fetch_tiktok_japan_videos(
                         vid = str(it.get("id") or "")
                         if not vid or vid in seen_ids:
                             continue
+                        ct = int(it.get("createTime") or 0)
+                        if ct > 0 and ((now_ts - ct) / 3600.0) > 24.0:
+                            continue
                         seen_ids.add(vid)
                         author_meta = it.get("authorMeta") or {}
                         handle = str(author_meta.get("name") or "tiktok_jp")
@@ -172,8 +201,9 @@ async def fetch_tiktok_japan_videos(
                         likes = int(it.get("diggCount") or 0)
                         comments = int(it.get("commentCount") or 0)
                         shares = int(it.get("shareCount") or 0)
+                        hrs = max(0.5, (now_ts - ct) / 3600.0) if ct > 0 else 12.0
                         is_sh, tags, bonus, _ = classify_x_shock_news(title, from_shock_query=True)
-                        s_score = _compute_tiktok_shock_score(plays, comments, shares, likes, plays // 12, bonus, is_sh)
+                        s_score = _compute_tiktok_shock_score(plays, comments, shares, likes, int(plays / hrs), bonus, is_sh)
                         videos.append(
                             TikTokVideoItem(
                                 id=vid,
@@ -187,31 +217,39 @@ async def fetch_tiktok_japan_videos(
                                 likes=likes,
                                 comments=comments,
                                 shares=shares,
-                                views_per_hour=plays // 12,
-                                hours_ago=12.0,
+                                views_per_hour=int(plays / hrs),
+                                hours_ago=round(hrs, 1),
                                 is_shock_news=is_sh,
                                 shock_score=s_score,
                                 shock_tags=tags[:3],
-                                source="tiktok_apify",
+                                source="tiktok_apify_24h",
                             )
                         )
             except Exception:
                 pass
 
-        # Sort TikTok videos by shock_score & real-time velocity
-        videos.sort(key=lambda v: (v.is_shock_news, v.shock_score, v.plays), reverse=True)
-        videos = videos[:24]
-
         # Translate all TikTok video titles into clear 2-3 line Vietnamese descriptions!
         if videos:
+            videos.sort(key=lambda v: (v.is_shock_news, v.shock_score, v.plays), reverse=True)
+            videos = videos[:20]
             vi_titles = await translate_batch_ja_to_vi(client, [v.title[:260] for v in videos], concurrency=8)
             for idx, v in enumerate(videos):
                 vi_t = vi_titles[idx] or v.title
                 v.vi_title = vi_t[:95] + ("..." if len(vi_t) > 95 else "")
                 vel_label = f"{v.views_per_hour:,} view/giờ" if v.views_per_hour else "đang lên xu hướng"
                 v.vi_description = (
-                    f"Video TikTok Nhật (@{v.author_handle}): {vi_t}\n"
-                    f"Tốc độ tăng trưởng: {v.plays:,} lượt xem (~{vel_label}), {v.comments:,} bình luận và {v.shares:,} lượt chia sẻ."
+                    f"Video TikTok Nhật (@{v.author_handle}, đăng {v.hours_ago}h trước): {vi_t}\n"
+                    f"Tốc độ 24h: {v.plays:,} lượt xem (~{vel_label}), {v.comments:,} bình luận và {v.shares:,} lượt chia sẻ."
+                )
+            _LAST_GOOD_TIKTOK = (now_ts, videos)
+        else:
+            # Fallback to recent 15-minute cache if TikWM had a transient outage
+            cache_ts, cached_vids = _LAST_GOOD_TIKTOK
+            if cached_vids and (now_ts - cache_ts) <= _CACHE_TTL_SEC:
+                videos = [v for v in cached_vids if v.hours_ago <= 24.0]
+            elif success_passes == 0 and last_err:
+                warnings.append(
+                    f"TikTok Japan Feed (24h) tạm nghẽn sau 3 lần thử ({last_err}). Hãy bấm Quét lại sau vài giây."
                 )
 
     return videos, warnings
