@@ -384,6 +384,57 @@
     </div>
   </div>
 
+  <!-- Update Modal -->
+  <div id="updateModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h2>🔄 Cập Nhật Ứng Dụng X-JP Radar</h2>
+        <button id="closeUpdateModalBtn" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="update-ver-row">
+          <div class="update-ver-card">
+            <span class="muted small">Phiên bản hiện tại</span>
+            <strong id="updCurrentVer">v1.0.6</strong>
+          </div>
+          <div class="update-arrow">→</div>
+          <div class="update-ver-card highlight">
+            <span class="muted small">Bản mới nhất trên GitHub</span>
+            <strong id="updLatestVer">Đang kiểm tra...</strong>
+          </div>
+        </div>
+
+        <div id="updStatusMsg" class="small muted" style="margin: 12px 0;"></div>
+
+        <div id="updNotesWrap" class="hidden" style="margin-bottom: 14px;">
+          <label class="field-label">Nội dung thay đổi (Release Notes):</label>
+          <div id="updNotesText" class="update-notes-box"></div>
+        </div>
+
+        <div id="updProgressWrap" class="update-progress-wrap hidden">
+          <div style="display:flex; justify-content:space-between; font-size:0.82rem; margin-bottom:6px;">
+            <span id="updProgressLabel">Đang chuẩn bị...</span>
+            <strong id="updProgressPct">0%</strong>
+          </div>
+          <div class="update-progress-bar">
+            <div id="updProgressFill" class="update-progress-fill" style="width: 0%;"></div>
+          </div>
+          <p class="small muted" style="margin-top:8px;">
+            🛡 Toàn bộ API Key và lịch sử trong thư mục <code>data/</code> sẽ được giữ nguyên 100%.
+          </p>
+        </div>
+
+        <div id="updErrorBox" class="banner banner-error hidden" style="margin-top: 10px;"></div>
+
+        <div class="modal-footer" style="margin-top: 16px;">
+          <a id="updManualLink" href="https://github.com/duynguyendnhhb08/auto-content/releases" target="_blank" rel="noopener" class="btn btn-secondary">Mở GitHub Releases ↗</a>
+          <button type="button" id="recheckUpdateBtn" class="btn btn-secondary">↻ Kiểm tra lại</button>
+          <button type="button" id="startUpdateModalBtn" class="btn btn-primary hidden">⬇ Tải & Tự Động Cập Nhật Ngay</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 

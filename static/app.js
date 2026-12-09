@@ -60,56 +60,181 @@ async function fetchSettings() {
   renderSettingsStatus();
 }
 
-async function checkForAppUpdate(manual = false) {
+let __lastUpdateInfo = null;
+let __updatePollTimer = null;
+
+async function checkForAppUpdate(openModal = false) {
+  const modal = document.getElementById("updateModal");
+  if (openModal) {
+    modal.classList.remove("hidden");
+    document.getElementById("updLatestVer").textContent = "Đang kiểm tra...";
+    document.getElementById("updStatusMsg").textContent = "Đang kết nối GitHub Releases...";
+    document.getElementById("updErrorBox").classList.add("hidden");
+  }
+
   try {
     const res = await fetch("/api/update/check");
     const info = await res.json();
+    __lastUpdateInfo = info;
+
     if (info.current_version) {
       const vPill = document.getElementById("appVersionPill");
       if (vPill) vPill.textContent = "v" + info.current_version;
+      document.getElementById("updCurrentVer").textContent = "v" + info.current_version;
     }
 
     const banner = document.getElementById("updateBanner");
+    const checkBtn = document.getElementById("checkUpdateBtn");
+    const startBtn = document.getElementById("startUpdateModalBtn");
+    const notesWrap = document.getElementById("updNotesWrap");
+
     if (info.ok && info.update_available) {
-      const textEl = document.getElementById("updateBannerText");
       const sizeMb = info.asset_size ? ` (${(info.asset_size / (1024 * 1024)).toFixed(1)} MB)` : "";
-      textEl.innerHTML = `🚀 <strong>Đã có phiên bản mới v${escapeHtml(info.latest_version)}</strong> (hiện tại v${escapeHtml(info.current_version)})${sizeMb} — Tự động cập nhật vẫn giữ nguyên toàn bộ API key và dữ liệu của bạn!`;
+      const textEl = document.getElementById("updateBannerText");
+      textEl.innerHTML = `🚀 <strong>Đã có phiên bản mới v${escapeHtml(info.latest_version)}</strong> (hiện tại v${escapeHtml(info.current_version)})${sizeMb} — Bấm để tự động tải và cập nhật (giữ nguyên toàn bộ API key)!`;
       document.getElementById("updateReleaseLink").href = info.release_url || "#";
       banner.classList.remove("hidden");
-      if (manual) showToast(`Có bản cập nhật mới v${info.latest_version}!`);
+
+      checkBtn.classList.add("btn-update-ready");
+      checkBtn.textContent = `🔄 Có bản v${info.latest_version}`;
+
+      document.getElementById("updLatestVer").textContent = "v" + info.latest_version;
+      document.getElementById("updStatusMsg").textContent = `Sẵn sàng tải gói ${info.asset_name || "cập nhật"}${sizeMb} và tự động cài đặt.`;
+      document.getElementById("updManualLink").href = info.release_url || "https://github.com/duynguyendnhhb08/auto-content/releases";
+      startBtn.classList.remove("hidden");
+      startBtn.disabled = false;
+      startBtn.textContent = `⬇ Tải & Cập Nhật Lên v${info.latest_version}`;
+
+      if (info.release_notes) {
+        document.getElementById("updNotesText").textContent = info.release_notes;
+        notesWrap.classList.remove("hidden");
+      } else {
+        notesWrap.classList.add("hidden");
+      }
     } else {
       banner.classList.add("hidden");
-      if (manual) showToast(info.message || info.error || "Bạn đang dùng phiên bản mới nhất!");
+      checkBtn.classList.remove("btn-update-ready");
+      checkBtn.textContent = "🔄 Cập nhật";
+      startBtn.classList.add("hidden");
+      notesWrap.classList.add("hidden");
+      document.getElementById("updLatestVer").textContent = info.latest_version ? "v" + info.latest_version : "--";
+      document.getElementById("updStatusMsg").textContent = info.message || info.error || "Bạn đang dùng phiên bản mới nhất!";
+      if (!info.ok && info.error && openModal) {
+        const eb = document.getElementById("updErrorBox");
+        eb.textContent = "⚠ " + info.error;
+        eb.classList.remove("hidden");
+      }
     }
   } catch (err) {
-    if (manual) showToast("Không kiểm tra được cập nhật: " + err.message);
+    if (openModal) {
+      const eb = document.getElementById("updErrorBox");
+      eb.textContent = "⚠ Không kiểm tra được cập nhật: " + err.message;
+      eb.classList.remove("hidden");
+    }
   }
 }
 
+function waitForRestartAndReload(targetVersion) {
+  const lbl = document.getElementById("updProgressLabel");
+  const pct = document.getElementById("updProgressPct");
+  const fill = document.getElementById("updProgressFill");
+  lbl.textContent = `Đang khởi động lại ứng dụng v${targetVersion}... (trình duyệt sẽ tự tải lại)`;
+  pct.textContent = "99%";
+  fill.style.width = "99%";
+
+  let attempts = 0;
+  const checkBack = setInterval(async () => {
+    attempts++;
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (r.ok) {
+        const h = await r.json();
+        if (!targetVersion || h.version === targetVersion || attempts >= 5) {
+          clearInterval(checkBack);
+          pct.textContent = "100%";
+          fill.style.width = "100%";
+          lbl.textContent = `🎉 Đã cập nhật thành công lên v${h.version || targetVersion}! Đang tải lại trang...`;
+          setTimeout(() => window.location.reload(), 900);
+        }
+      }
+    } catch {
+      // Server is restarting — keep polling cleanly
+    }
+    if (attempts > 45) {
+      clearInterval(checkBack);
+      lbl.textContent = "Ứng dụng đã cập nhật xong — hãy bấm F5 để tải lại trang!";
+    }
+  }, 1200);
+}
+
 async function triggerAutoUpdate() {
-  const btn = document.getElementById("applyUpdateBtn");
-  btn.disabled = true;
-  btn.textContent = "⏳ Đang tải & cập nhật...";
+  const modal = document.getElementById("updateModal");
+  modal.classList.remove("hidden");
+
+  const bannerBtn = document.getElementById("applyUpdateBtn");
+  const modalBtn = document.getElementById("startUpdateModalBtn");
+  const progWrap = document.getElementById("updProgressWrap");
+  const errBox = document.getElementById("updErrorBox");
+  errBox.classList.add("hidden");
+  progWrap.classList.remove("hidden");
+
+  bannerBtn.disabled = true;
+  modalBtn.disabled = true;
+  modalBtn.textContent = "⏳ Đang tự động cập nhật...";
+
   try {
     const res = await fetch("/api/update/apply", { method: "POST" });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Cập nhật thất bại.");
+    if (!res.ok) throw new Error(data.detail || "Không thể bắt đầu cập nhật.");
 
-    showToast(data.message || "Cập nhật thành công!");
-    if (data.status === "restarting") {
-      btn.textContent = "🔄 Đang khởi động lại...";
-      setTimeout(() => window.location.reload(), 6500);
-    } else if (data.status === "manual_download" && data.download_url) {
-      window.open(data.download_url, "_blank");
-      btn.disabled = false;
-      btn.textContent = "⬇ Tự động cập nhật ngay";
-    } else {
-      btn.textContent = "✓ Đã cập nhật (hãy mở lại app)";
+    if (data.status === "up_to_date") {
+      showToast(data.message);
+      progWrap.classList.add("hidden");
+      bannerBtn.disabled = false;
+      modalBtn.disabled = false;
+      return;
     }
+
+    const targetVer = data.new_version || __lastUpdateInfo?.latest_version || "";
+
+    // Poll /api/update/status every 500ms for real-time progress bar
+    clearInterval(__updatePollTimer);
+    __updatePollTimer = setInterval(async () => {
+      try {
+        const sr = await fetch("/api/update/status", { cache: "no-store" });
+        const st = await sr.json();
+        document.getElementById("updProgressLabel").textContent = st.message || "Đang xử lý...";
+        document.getElementById("updProgressPct").textContent = `${st.percent || 0}%`;
+        document.getElementById("updProgressFill").style.width = `${st.percent || 0}%`;
+
+        if (st.phase === "restarting") {
+          clearInterval(__updatePollTimer);
+          waitForRestartAndReload(targetVer);
+        } else if (st.phase === "done") {
+          clearInterval(__updatePollTimer);
+          document.getElementById("updProgressPct").textContent = "100%";
+          document.getElementById("updProgressFill").style.width = "100%";
+          showToast(st.message || "Đã cập nhật xong!");
+        } else if (st.phase === "error") {
+          clearInterval(__updatePollTimer);
+          errBox.textContent = "⚠ " + (st.error || st.message || "Lỗi cập nhật.");
+          errBox.classList.remove("hidden");
+          bannerBtn.disabled = false;
+          modalBtn.disabled = false;
+          modalBtn.textContent = "⬇ Thử Cập Nhật Lại";
+        }
+      } catch {
+        // Server exited to apply update -> switch straight to reconnect waiter!
+        clearInterval(__updatePollTimer);
+        waitForRestartAndReload(targetVer);
+      }
+    }, 500);
   } catch (err) {
-    showToast("Lỗi cập nhật: " + err.message);
-    btn.disabled = false;
-    btn.textContent = "⬇ Tự động cập nhật ngay";
+    errBox.textContent = "⚠ " + err.message;
+    errBox.classList.remove("hidden");
+    bannerBtn.disabled = false;
+    modalBtn.disabled = false;
+    modalBtn.textContent = "⬇ Tải & Tự Động Cập Nhật Ngay";
   }
 }
 
@@ -1041,7 +1166,12 @@ async function saveSettingsForm(e) {
 function initEvents() {
   document.getElementById("scanNowBtn").addEventListener("click", runLiveScan);
   document.getElementById("checkUpdateBtn").addEventListener("click", () => checkForAppUpdate(true));
+  document.getElementById("recheckUpdateBtn").addEventListener("click", () => checkForAppUpdate(true));
+  document.getElementById("closeUpdateModalBtn").addEventListener("click", () => {
+    document.getElementById("updateModal").classList.add("hidden");
+  });
   document.getElementById("applyUpdateBtn").addEventListener("click", triggerAutoUpdate);
+  document.getElementById("startUpdateModalBtn").addEventListener("click", triggerAutoUpdate);
   document.getElementById("runDailyAiBtn").addEventListener("click", runGeminiDailyPicks);
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
     window.location.href = "/api/export/csv";

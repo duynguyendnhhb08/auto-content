@@ -1423,4 +1423,79 @@ a:hover {
   flex-shrink: 0;
 }
 
+/* Update Modal & Live Progress */
+.update-ver-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.update-ver-card {
+  flex: 1;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.update-ver-card.highlight {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.update-ver-card strong {
+  font-size: 1.15rem;
+  color: #fff;
+}
+
+.update-arrow {
+  font-size: 1.2rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.update-notes-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.update-progress-wrap {
+  background: var(--surface);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 11px;
+  padding: 13px 14px;
+  margin-top: 10px;
+}
+
+.update-progress-bar {
+  height: 10px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--green));
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.btn-update-ready {
+  background: linear-gradient(135deg, #10b981, #0ea5e9) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+
+
 

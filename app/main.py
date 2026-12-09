@@ -31,7 +31,7 @@ from app.services.cross_matcher import build_today_explosion_picks
 from app.services.gemini_studio import generate_daily_explosion_brief, generate_shock_content
 from app.services.japan_trends import scan_x_japan
 from app.services.tiktok_scanner import fetch_tiktok_japan_videos
-from app.services.updater import apply_update, check_for_updates
+from app.services.updater import apply_update, check_for_updates, get_update_status
 from app.services.x_providers import get_trend_posts_and_comments
 from app.version import APP_VERSION
 
@@ -70,6 +70,11 @@ async def health_check() -> dict:
 @app.get("/api/update/check")
 async def api_check_update() -> dict:
     return await check_for_updates()
+
+
+@app.get("/api/update/status")
+async def api_update_status() -> dict:
+    return get_update_status()
 
 
 @app.post("/api/update/apply")
