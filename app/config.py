@@ -75,7 +75,7 @@ def load_settings() -> AppSettings:
 
     return AppSettings(
         gemini_api_key=pick("gemini_api_key", "GEMINI_API_KEY", "", is_secret=True),
-        gemini_model=pick("gemini_model", "GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        gemini_model=pick("gemini_model", "GEMINI_MODEL", "gemini-3.1-flash-lite"),
         x_provider=pick("x_provider", "X_PROVIDER", "none"),
         twitterapi_io_key=pick("twitterapi_io_key", "TWITTERAPI_IO_KEY", "", is_secret=True),
         x_bearer_token=pick("x_bearer_token", "X_BEARER_TOKEN", "", is_secret=True),

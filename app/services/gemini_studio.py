@@ -33,16 +33,17 @@ TONE_INSTRUCTIONS: Dict[str, str] = {
 }
 
 ALLOWED_MODELS = {
-    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
     "gemini-4-argon",
+    "gemini-4-hydrogen",
     "gemini-4-neon",
 }
 
+# Ordered fastest & most reliable fallback chain
 FALLBACK_ORDER = [
-    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemini-4-argon",
     "gemini-4-hydrogen",
 ]
@@ -75,7 +76,7 @@ Nguyên tắc (viết cực gọn, đi thẳng vào trọng tâm):
 
 
 def _build_model_chain(preferred: str) -> List[str]:
-    start = preferred if preferred in ALLOWED_MODELS else "gemini-3.5-flash-lite"
+    start = preferred if preferred in ALLOWED_MODELS else "gemini-3.1-flash-lite"
     chain = [start]
     for m in FALLBACK_ORDER:
         if m not in chain:
@@ -84,6 +85,8 @@ def _build_model_chain(preferred: str) -> List[str]:
 
 
 def _is_retryable_error(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
     msg = str(exc).lower()
     markers = (
         "503",
@@ -109,7 +112,37 @@ def _build_gen_config(model: str, max_tokens: int) -> dict:
     return cfg
 
 
-def _call_with_fallback_sync(
+def _call_single_model_sync(
+    api_key: str,
+    model: str,
+    system_instruction: str,
+    prompt: str,
+    schema: dict,
+    validator,
+    max_tokens: int,
+    timeout_sec: float = 15.0,
+):
+    client = genai.Client(api_key=api_key)
+    interaction = client.interactions.create(
+        model=model,
+        system_instruction=system_instruction,
+        input=prompt,
+        generation_config=_build_gen_config(model, max_tokens),
+        response_format={
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": schema,
+        },
+        timeout=timeout_sec,
+        store=False,
+    )
+    raw_text = interaction.output_text
+    if not raw_text:
+        raise RuntimeError(f"Model {model} không trả về nội dung văn bản.")
+    return validator(raw_text)
+
+
+async def _call_with_fallback_async(
     api_key: str,
     preferred_model: str,
     system_instruction: str,
@@ -117,36 +150,37 @@ def _call_with_fallback_sync(
     schema: dict,
     validator,
     max_tokens: int = 2800,
+    per_model_timeout: float = 18.0,
 ):
-    client = genai.Client(api_key=api_key, http_options={"timeout": 28000})
     chain = _build_model_chain(preferred_model)
     last_err: Exception | None = None
 
     for idx, model in enumerate(chain):
         try:
-            interaction = client.interactions.create(
-                model=model,
-                system_instruction=system_instruction,
-                input=prompt,
-                generation_config=_build_gen_config(model, max_tokens),
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": schema,
-                },
-                store=False,
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _call_single_model_sync,
+                    api_key,
+                    model,
+                    system_instruction,
+                    prompt,
+                    schema,
+                    validator,
+                    max_tokens,
+                    max(12.0, per_model_timeout - 2.0),
+                ),
+                timeout=per_model_timeout,
             )
-            raw_text = interaction.output_text
-            if not raw_text:
-                raise RuntimeError(f"Model {model} không trả về nội dung văn bản.")
-            return validator(raw_text), model
+            return result, model
         except Exception as exc:
             last_err = exc
             if idx < len(chain) - 1 and _is_retryable_error(exc):
                 continue
+            if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+                raise RuntimeError(f"Model {model} phản hồi quá lâu (>{int(per_model_timeout)}s).")
             raise
 
-    raise RuntimeError(f"Tất cả các model Gemini đều đang quá tải: {last_err}")
+    raise RuntimeError(f"Các model Gemini đều đang chậm/quá tải: {last_err}")
 
 
 def _count_jp_chars(pack: ContentSuggestionPack) -> int:
@@ -163,22 +197,22 @@ async def generate_shock_content(
             "Chưa cấu hình GEMINI_API_KEY. Hãy bấm nút '⚙ Cài đặt API' để nhập Google Gemini API Key."
         )
 
-    preferred = settings.gemini_model if settings.gemini_model in ALLOWED_MODELS else "gemini-3.5-flash-lite"
+    preferred = settings.gemini_model if settings.gemini_model in ALLOWED_MODELS else "gemini-3.1-flash-lite"
     tone_desc = TONE_INSTRUCTIONS.get(req.tone, TONE_INSTRUCTIONS["news_controversy"])
     target_chars = max(350, min(900, int(req.target_jp_chars or 550)))
     min_chars = max(320, target_chars - 50)
     max_chars = target_chars + 130
 
     posts_block_lines = []
-    for idx, p in enumerate(req.posts[:8], start=1):
-        vi_line = f"\n  [Dịch]: {p.vi_translation[:220]}" if p.vi_translation else ""
+    for idx, p in enumerate(req.posts[:6], start=1):
+        vi_line = f"\n  [Dịch]: {p.vi_translation[:200]}" if p.vi_translation else ""
         posts_block_lines.append(
-            f"[Bài {idx}] @{p.author_handle} (Views: {p.views:,}, Likes: {p.likes:,}, RTs: {p.retweets:,}, Cmt: {p.replies:,}):\n{p.text[:260]}{vi_line}"
+            f"[Bài {idx}] @{p.author_handle} (Views: {p.views:,}, Likes: {p.likes:,}, RTs: {p.retweets:,}, Cmt: {p.replies:,}):\n{p.text[:240]}{vi_line}"
         )
     posts_context = (
         "\n\n".join(posts_block_lines)
         if posts_block_lines
-        else "(Chưa có bài chi tiết — hãy phân tích dựa trên tiêu đề sự việc và ngữ cảnh Nhật Bản.)"
+        else "(Phân tích dựa trên tiêu đề sự việc và ngữ cảnh 24h tại Nhật Bản.)"
     )
 
     vi_desc_str = f"\n- Mô tả tiếng Việt: {req.vi_description[:400]}" if req.vi_description.strip() else ""
@@ -195,28 +229,25 @@ async def generate_shock_content(
 {posts_context}
 """
 
-    pack, model_used = await asyncio.to_thread(
-        _call_with_fallback_sync,
+    pack, model_used = await _call_with_fallback_async(
         settings.gemini_api_key,
         preferred,
         SYSTEM_INSTRUCTION,
         prompt,
         ContentSuggestionPack.model_json_schema(),
         ContentSuggestionPack.model_validate_json,
-        2800,
+        max_tokens=2800,
+        per_model_timeout=18.0,
     )
 
-    # Automatic length guardrail: if Gemini under-counted Japanese characters, run 1 fast expansion pass!
+    # Fast length guardrail (max 15s) if Gemini under-counted Japanese characters
     actual_len = _count_jp_chars(pack)
     if actual_len < min_chars:
-        expand_prompt = f"""Bản nháp tiếng Nhật dưới đây hiện mới dài {actual_len} ký tự, CHƯA ĐẠT độ dài tối thiểu {min_chars} ký tự tiếng Nhật (cần đạt khoảng {target_chars}–{max_chars} ký tự tiếng Nhật).
+        expand_prompt = f"""Bản nháp tiếng Nhật dưới đây mới dài {actual_len} ký tự, chưa đạt mức tối thiểu {min_chars} ký tự (cần {target_chars}–{max_chars} ký tự tiếng Nhật).
 
-Hãy viết lại bản tin sâu sắc, giàu chi tiết và kịch tính hơn:
-- Giữ nguyên Tiêu đề sắc bén và Hook mở đầu cực gắt.
-- Mở rộng `jp_body` đủ **4 đoạn ngắn dồn dập** (bổ sung diễn biến cụ thể từ dữ liệu, góc nhìn bất thường gây phẫn nộ, trích dẫn 2–3 câu bình luận gay gắt của netizen Nhật trong 「...」 và câu chốt tranh luận) sao cho TỔNG ĐỘ DÀI TIẾNG NHẬT (`jp_headline` + `jp_hook` + `jp_body`) đạt đúng **{target_chars}–{max_chars} ký tự tiếng Nhật** (tuyệt đối không lan man sáo rỗng).
-- Cập nhật bản dịch tiếng Việt (`vi_headline`, `vi_hook`, `vi_body`) khớp đầy đủ từng đoạn.
+Hãy mở rộng `jp_body` đủ **4 đoạn ngắn dồn dập** (bổ sung chi tiết thực tế, góc nhìn bất thường, trích dẫn 2–3 câu bình luận netizen Nhật trong 「...」 và câu chốt tranh luận) để TỔNG ĐỘ DÀI TIẾNG NHẬT đạt **{target_chars}–{max_chars} ký tự**, đồng thời cập nhật bản dịch tiếng Việt khớp từng đoạn.
 
-=== BẢN NHÁP HIỆN TẠI ({actual_len} chữ JP — QUÁ NGẮN) ===
+=== BẢN NHÁP ({actual_len} chữ JP) ===
 HEADLINE: {pack.jp_headline}
 HOOK: {pack.jp_hook}
 BODY:
@@ -226,15 +257,15 @@ BODY:
 {posts_context}
 """
         try:
-            expanded_pack, model_used = await asyncio.to_thread(
-                _call_with_fallback_sync,
+            expanded_pack, model_used = await _call_with_fallback_async(
                 settings.gemini_api_key,
                 model_used,
                 SYSTEM_INSTRUCTION,
                 expand_prompt,
                 ContentSuggestionPack.model_json_schema(),
                 ContentSuggestionPack.model_validate_json,
-                3200,
+                max_tokens=3000,
+                per_model_timeout=15.0,
             )
             if _count_jp_chars(expanded_pack) > actual_len:
                 pack = expanded_pack
@@ -255,8 +286,8 @@ async def generate_daily_explosion_brief(
 
     preferred = (
         settings.gemini_model
-        if settings.gemini_model in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
-        else "gemini-3.5-flash-lite"
+        if settings.gemini_model in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+        else "gemini-3.1-flash-lite"
     )
 
     x_lines = []
@@ -282,13 +313,13 @@ async def generate_daily_explosion_brief(
 {chr(10).join(tt_lines) if tt_lines else '(Trống)'}
 """
 
-    return await asyncio.to_thread(
-        _call_with_fallback_sync,
+    return await _call_with_fallback_async(
         settings.gemini_api_key,
         preferred,
         DAILY_BRIEF_SYSTEM,
         prompt,
         DailyExplosionBrief.model_json_schema(),
         DailyExplosionBrief.model_validate_json,
-        2200,
+        max_tokens=2200,
+        per_model_timeout=18.0,
     )

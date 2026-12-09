@@ -185,13 +185,20 @@ async def api_generate_content(req: GenerateContentRequest) -> dict:
     posts = req.posts
     total_views = req.total_views
     total_comments = req.total_comments
-    if not posts and has_active_x_api(settings):
-        detail = await get_trend_posts_and_comments(
-            req.keyword, settings, limit=15, search_query=req.search_query
-        )
-        posts = detail.posts
-        total_views = total_views or int(detail.stats.get("total_views", 0))
-        total_comments = total_comments or int(detail.stats.get("total_comments", 0))
+    # Avoid blocking Gemini behind a redundant X API call when vi_description already gives full context
+    if not posts and not req.vi_description.strip() and has_active_x_api(settings):
+        try:
+            detail = await asyncio.wait_for(
+                get_trend_posts_and_comments(
+                    req.keyword, settings, limit=10, search_query=req.search_query
+                ),
+                timeout=8.0,
+            )
+            posts = detail.posts
+            total_views = total_views or int(detail.stats.get("total_views", 0))
+            total_comments = total_comments or int(detail.stats.get("total_comments", 0))
+        except Exception:
+            pass
 
     enriched_req = req.model_copy(
         update={

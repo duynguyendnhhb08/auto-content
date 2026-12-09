@@ -838,11 +838,19 @@ async function triggerGeminiGeneration() {
       total_comments: state.activeDetail?.stats?.total_comments || state.activeTrend.total_comments || 0,
     };
 
-    const res = await fetch("/api/ai/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(), 50000);
+    let res;
+    try {
+      res = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(abortTimer);
+    }
 
     const data = await res.json();
     if (!res.ok) {
@@ -851,9 +859,10 @@ async function triggerGeminiGeneration() {
 
     renderAiPack(data.content, data.model_used);
     loadHistory();
-    showToast("Đã viết xong bản tin sốc tiếng Nhật (~500 chữ) + dịch Việt!");
+    showToast("Đã viết xong bản tin sốc tiếng Nhật (~550 chữ) + dịch Việt!");
   } catch (err) {
-    errBox.textContent = "⚠ " + err.message;
+    const msg = err.name === "AbortError" ? "Quá thời gian chờ (50s). Hãy thử bấm lại!" : err.message;
+    errBox.textContent = "⚠ " + msg;
     errBox.classList.remove("hidden");
   } finally {
     btn.classList.remove("loading");
