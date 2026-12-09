@@ -105,6 +105,24 @@ Luu y:
     print(f"[DONE] Portable EXE folder: {PORTABLE_DIR}")
     print(f"[DONE] Portable ZIP ready : {ZIP_PATH} ({size_mb:.1f} MB)")
 
+    # Also build clean Cross-Platform Source ZIP (macOS / Linux / Docker / Python)
+    src_zip = DIST_DIR / "X-JP-Radar-CrossPlatform-Source.zip"
+    if src_zip.exists():
+        src_zip.unlink()
+    skip_dirs = {".venv", "dist", "build", "data", "__pycache__", ".git"}
+    skip_exts = {".pyc", ".spec", ".env"}
+    with zipfile.ZipFile(src_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for file_path in ROOT.rglob("*"):
+            if not file_path.is_file():
+                continue
+            rel = file_path.relative_to(ROOT)
+            if any(part in skip_dirs for part in rel.parts):
+                continue
+            if file_path.suffix in skip_exts or file_path.name == ".env":
+                continue
+            zf.write(file_path, arcname=Path("X-JP-Radar") / rel)
+    print(f"[DONE] Cross-Platform ZIP : {src_zip} ({src_zip.stat().st_size / 1024:.1f} KB)")
+
 
 if __name__ == "__main__":
     main()
