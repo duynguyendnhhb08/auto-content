@@ -1,0 +1,292 @@
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.config import STATIC_DIR, has_active_x_api, load_settings, save_settings, to_public_settings
+from app.database import (
+    delete_generated_content,
+    get_latest_scan,
+    init_db,
+    list_generated_contents,
+    save_generated_content,
+    save_scan,
+)
+from app.models import (
+    AppSettings,
+    GenerateContentRequest,
+    PublicSettings,
+    ScanResult,
+    TrendDetailResponse,
+)
+from app.services.cross_matcher import build_today_explosion_picks
+from app.services.gemini_studio import generate_daily_explosion_brief, generate_shock_content
+from app.services.japan_trends import scan_x_japan
+from app.services.tiktok_scanner import fetch_tiktok_japan_videos
+from app.services.updater import apply_update, check_for_updates
+from app.services.x_providers import get_trend_posts_and_comments
+from app.version import APP_VERSION
+
+app = FastAPI(
+    title="X-JP Radar — Quét Tin Sốc Trên X & TikTok Nhật Bản",
+    version=APP_VERSION,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
+
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/")
+async def serve_index() -> FileResponse:
+    return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.get("/api/health")
+async def health_check() -> dict:
+    return {"status": "ok", "version": APP_VERSION, "time": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/api/update/check")
+async def api_check_update() -> dict:
+    return await check_for_updates()
+
+
+@app.post("/api/update/apply")
+async def api_apply_update() -> dict:
+    try:
+        return await apply_update()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/settings", response_model=PublicSettings)
+async def api_get_settings() -> PublicSettings:
+    return to_public_settings(load_settings())
+
+
+@app.post("/api/settings", response_model=PublicSettings)
+async def api_update_settings(payload: AppSettings) -> PublicSettings:
+    updated = save_settings(payload)
+    return to_public_settings(updated)
+
+
+@app.get("/api/scan/latest")
+async def api_latest_scan() -> dict:
+    latest = get_latest_scan()
+    if not latest:
+        return {"has_data": False, "data": None}
+    return {"has_data": True, "data": latest}
+
+
+@app.post("/api/scan", response_model=ScanResult)
+async def api_run_scan(enrich_top: int = Query(default=8, ge=3, le=20)) -> ScanResult:
+    settings = load_settings()
+    x_ready = has_active_x_api(settings)
+
+    # Scan X Japan + TikTok Japan concurrently in real time
+    x_res, tt_res = await asyncio.gather(
+        scan_x_japan(settings=settings, enrich_top_n=enrich_top),
+        fetch_tiktok_japan_videos(settings=settings),
+    )
+    trends, viral_tweets, x_warnings = x_res
+    tiktok_videos, tt_warnings = tt_res
+    warnings = x_warnings + tt_warnings
+
+    # Cross-reference X Japan × TikTok Japan to surface Today's Top View-Explosion Picks
+    today_picks = build_today_explosion_picks(trends, tiktok_videos, top_n=8)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    provider_label = (
+        f"X ({settings.x_provider}) × TikTok JP (Realtime)"
+        if x_ready
+        else "X Trends × TikTok JP (Realtime)"
+    )
+
+    result = ScanResult(
+        scanned_at=now_iso,
+        window_hours=24,
+        provider_used=provider_label,
+        x_api_connected=x_ready,
+        tiktok_connected=len(tiktok_videos) > 0,
+        total_trends=len(trends),
+        shock_news_count=sum(1 for t in trends if t.is_shock_news),
+        total_views=sum(t.estimated_views for t in trends),
+        total_comments=sum(t.total_comments for t in trends),
+        tiktok_total_videos=len(tiktok_videos),
+        tiktok_total_plays=sum(v.plays for v in tiktok_videos),
+        tiktok_total_comments=sum(v.comments for v in tiktok_videos),
+        trends=trends,
+        viral_tweets=viral_tweets,
+        tiktok_videos=tiktok_videos,
+        today_picks=today_picks,
+        warnings=warnings,
+    )
+    save_scan(now_iso, provider_label, result.model_dump())
+    return result
+
+
+@app.post("/api/ai/daily-picks")
+async def api_ai_daily_picks() -> dict:
+    settings = load_settings()
+    latest = get_latest_scan()
+    if not latest:
+        raise HTTPException(status_code=400, detail="Chưa có dữ liệu quét X & TikTok. Hãy bấm '⚡ Quét X + TikTok' trước.")
+    try:
+        brief, model_used = await generate_daily_explosion_brief(latest, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi gọi Gemini API: {exc}")
+
+    return {
+        "model_used": model_used,
+        "scanned_at": latest.get("scanned_at", ""),
+        "brief": brief.model_dump(),
+    }
+
+
+@app.get("/api/trend/detail", response_model=TrendDetailResponse)
+async def api_trend_detail(
+    keyword: str = Query(..., min_length=1),
+    search_query: str = Query(default=""),
+    limit: int = Query(default=20, ge=5, le=40),
+) -> TrendDetailResponse:
+    settings = load_settings()
+    return await get_trend_posts_and_comments(
+        keyword=keyword, settings=settings, limit=limit, search_query=search_query
+    )
+
+
+@app.post("/api/ai/generate")
+async def api_generate_content(req: GenerateContentRequest) -> dict:
+    settings = load_settings()
+
+    posts = req.posts
+    total_views = req.total_views
+    total_comments = req.total_comments
+    if not posts and has_active_x_api(settings):
+        detail = await get_trend_posts_and_comments(
+            req.keyword, settings, limit=15, search_query=req.search_query
+        )
+        posts = detail.posts
+        total_views = total_views or int(detail.stats.get("total_views", 0))
+        total_comments = total_comments or int(detail.stats.get("total_comments", 0))
+
+    enriched_req = req.model_copy(
+        update={
+            "posts": posts,
+            "total_views": total_views,
+            "total_comments": total_comments,
+        }
+    )
+
+    try:
+        pack, model_used = await generate_shock_content(enriched_req, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi gọi Gemini API: {exc}")
+
+    record_id = save_generated_content(
+        keyword=req.keyword,
+        tone=req.tone,
+        model_used=model_used,
+        content=pack.model_dump(),
+    )
+    return {
+        "id": record_id,
+        "model_used": model_used,
+        "tone": req.tone,
+        "content": pack.model_dump(),
+    }
+
+
+@app.get("/api/ai/history")
+async def api_ai_history(limit: int = Query(default=30, ge=1, le=100)) -> dict:
+    return {"items": list_generated_contents(limit=limit)}
+
+
+@app.delete("/api/ai/history/{item_id}")
+async def api_delete_ai_history(item_id: int) -> dict:
+    ok = delete_generated_content(item_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục cần xóa.")
+    return {"deleted": True, "id": item_id}
+
+
+@app.get("/api/export/csv")
+async def api_export_csv() -> StreamingResponse:
+    latest = get_latest_scan()
+    if not latest:
+        raise HTTPException(status_code=404, detail="Chưa có dữ liệu quét để xuất CSV.")
+
+    output = io.StringIO()
+    output.write("\ufeff")
+    writer = csv.writer(output)
+    writer.writerow(
+        [
+            "Hạng",
+            "Nhóm Tin Sốc X",
+            "Điểm Sốc/Tranh Cãi",
+            "Tiêu đề Tiếng Việt",
+            "Mô tả Tiếng Việt",
+            "Nội dung / Từ khóa gốc trên X (JP)",
+            "Chủ đề",
+            "Điểm Viral",
+            "Số Tweet / RT (24h)",
+            "Lượt Xem trên X (24h)",
+            "Bình luận & Quote (24h)",
+            "Đăng cách đây (giờ)",
+            "Nguồn X",
+            "Link X.com",
+        ]
+    )
+
+    for t in latest.get("trends", []):
+        writer.writerow(
+            [
+                t.get("rank", ""),
+                "Tin Sốc/Tranh Cãi" if t.get("is_shock_news") else "Trend X thường",
+                t.get("shock_score", 0),
+                t.get("vi_title", ""),
+                (t.get("vi_description", "") or "").replace("\n", " | "),
+                t.get("keyword", ""),
+                t.get("genre", ""),
+                t.get("viral_score", ""),
+                t.get("tweet_volume", 0),
+                t.get("estimated_views", 0),
+                t.get("total_comments", 0),
+                t.get("hours_ago", ""),
+                " + ".join(t.get("sources", [])),
+                t.get("top_tweet_url") or t.get("x_search_url", ""),
+            ]
+        )
+
+    output.seek(0)
+    filename = f"x_japan_shock_trends_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

@@ -1,0 +1,12 @@
+services:
+  x-jp-radar:
+    build: .
+    container_name: x-jp-radar
+    ports:
+      - "8088:8088"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped

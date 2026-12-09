@@ -1,0 +1,23 @@
+# Secrets & user data (NEVER commit API keys or local DB!)
+.env
+data/
+*.db
+*.sqlite3
+
+# Python & virtualenvs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build artifacts
+build/
+dist/
+*.spec
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

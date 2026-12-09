@@ -1,0 +1,1324 @@
+const state = {
+  scanData: null,
+  settings: null,
+  chart: null,
+  activeTrend: null,
+  activeDetail: null,
+  selectedTone: "news_controversy",
+  shockFilterMode: "shock_only", // shock_only | all
+  historyItems: [],
+};
+
+// --- Helpers ---
+function fmtNum(n) {
+  const num = Number(n || 0);
+  if (num >= 1_000_000_000) return (num / 1_000_000_000).toFixed(1).replace(/\.0$/, "") + "B";
+  if (num >= 1_000_000) return (num / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
+  if (num >= 1_000) return (num / 1_000).toFixed(1).replace(/\.0$/, "") + "K";
+  return num.toLocaleString("vi-VN");
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("Đã copy vào clipboard!");
+  } catch {
+    showToast("Không thể copy tự động, hãy bôi đen để copy.");
+  }
+}
+
+function formatTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("vi-VN");
+  } catch {
+    return iso;
+  }
+}
+
+// --- API Calls ---
+async function fetchSettings() {
+  const res = await fetch("/api/settings");
+  const data = await res.json();
+  state.settings = data;
+  renderSettingsStatus();
+}
+
+async function checkForAppUpdate(manual = false) {
+  try {
+    const res = await fetch("/api/update/check");
+    const info = await res.json();
+    if (info.current_version) {
+      const vPill = document.getElementById("appVersionPill");
+      if (vPill) vPill.textContent = "v" + info.current_version;
+    }
+
+    const banner = document.getElementById("updateBanner");
+    if (info.ok && info.update_available) {
+      const textEl = document.getElementById("updateBannerText");
+      const sizeMb = info.asset_size ? ` (${(info.asset_size / (1024 * 1024)).toFixed(1)} MB)` : "";
+      textEl.innerHTML = `🚀 <strong>Đã có phiên bản mới v${escapeHtml(info.latest_version)}</strong> (hiện tại v${escapeHtml(info.current_version)})${sizeMb} — Tự động cập nhật vẫn giữ nguyên toàn bộ API key và dữ liệu của bạn!`;
+      document.getElementById("updateReleaseLink").href = info.release_url || "#";
+      banner.classList.remove("hidden");
+      if (manual) showToast(`Có bản cập nhật mới v${info.latest_version}!`);
+    } else {
+      banner.classList.add("hidden");
+      if (manual) showToast(info.message || info.error || "Bạn đang dùng phiên bản mới nhất!");
+    }
+  } catch (err) {
+    if (manual) showToast("Không kiểm tra được cập nhật: " + err.message);
+  }
+}
+
+async function triggerAutoUpdate() {
+  const btn = document.getElementById("applyUpdateBtn");
+  btn.disabled = true;
+  btn.textContent = "⏳ Đang tải & cập nhật...";
+  try {
+    const res = await fetch("/api/update/apply", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Cập nhật thất bại.");
+
+    showToast(data.message || "Cập nhật thành công!");
+    if (data.status === "restarting") {
+      btn.textContent = "🔄 Đang khởi động lại...";
+      setTimeout(() => window.location.reload(), 6500);
+    } else if (data.status === "manual_download" && data.download_url) {
+      window.open(data.download_url, "_blank");
+      btn.disabled = false;
+      btn.textContent = "⬇ Tự động cập nhật ngay";
+    } else {
+      btn.textContent = "✓ Đã cập nhật (hãy mở lại app)";
+    }
+  } catch (err) {
+    showToast("Lỗi cập nhật: " + err.message);
+    btn.disabled = false;
+    btn.textContent = "⬇ Tự động cập nhật ngay";
+  }
+}
+
+async function loadLatestScan() {
+  const res = await fetch("/api/scan/latest");
+  const json = await res.json();
+  // Auto-rescan if cached scan predates strict 24h window schema
+  const has24hSchema =
+    json.has_data &&
+    json.data &&
+    json.data.window_hours === 24 &&
+    Array.isArray(json.data.tiktok_videos) &&
+    Array.isArray(json.data.today_picks);
+
+  if (has24hSchema) {
+    state.scanData = json.data;
+    renderDashboard();
+  } else {
+    await runLiveScan();
+  }
+}
+
+async function runLiveScan() {
+  const btn = document.getElementById("scanNowBtn");
+  const txt = document.getElementById("scanBtnText");
+  btn.classList.add("loading");
+  btn.disabled = true;
+  txt.textContent = "Đang quét X × TikTok Nhật...";
+
+  try {
+    const res = await fetch("/api/scan?enrich_top=8", { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    state.scanData = await res.json();
+    renderDashboard();
+    showToast(
+      `Đã đối chiếu ${state.scanData.total_trends} chủ đề X × ${state.scanData.tiktok_total_videos || 0} video TikTok — tìm thấy ${(state.scanData.today_picks || []).length} kèo dễ nổ view nhất hôm nay!`
+    );
+  } catch (err) {
+    showToast("Lỗi khi quét X + TikTok: " + err.message);
+  } finally {
+    btn.classList.remove("loading");
+    btn.disabled = false;
+    txt.textContent = "⚡ Quét X + TikTok";
+  }
+}
+
+async function loadHistory() {
+  const res = await fetch("/api/ai/history");
+  const json = await res.json();
+  state.historyItems = json.items || [];
+  document.getElementById("tabHistoryCount").textContent = state.historyItems.length;
+  renderHistory();
+}
+
+// --- Rendering ---
+function renderSettingsStatus() {
+  const s = state.settings;
+  if (!s) return;
+
+  const pPill = document.getElementById("providerPill");
+  const providerLabels = {
+    twitterapi_io: "X API: TwitterAPI.io ✓",
+    x_official: "X API: X Official v2 ✓",
+    rapidapi: "X API: RapidAPI X ✓",
+    apify: "X API: Apify X ✓",
+  };
+  if (s.x_api_ready) {
+    pPill.textContent = providerLabels[s.x_provider] || `X API: ${s.x_provider} ✓`;
+    pPill.className = "pill pill-ok";
+  } else {
+    pPill.textContent = "X API: Chưa gắn key (chỉ X Trends)";
+    pPill.className = "pill pill-warn";
+  }
+
+  const gPill = document.getElementById("geminiPill");
+  if (s.gemini_configured) {
+    gPill.textContent = `Gemini: ${s.gemini_model} ✓`;
+    gPill.className = "pill pill-ok";
+  } else {
+    gPill.textContent = "Gemini: Chưa gắn API key";
+    gPill.className = "pill pill-warn";
+  }
+}
+
+function renderDashboard() {
+  const d = state.scanData;
+  if (!d) return;
+
+  const wb = document.getElementById("warningBanner");
+  if (d.warnings && d.warnings.length > 0) {
+    wb.textContent = "⚠ " + d.warnings.join(" | ");
+    wb.classList.remove("hidden");
+  } else {
+    wb.classList.add("hidden");
+  }
+
+  const shockCount = d.trends.filter((t) => t.is_shock_news).length;
+  const picks = d.today_picks || [];
+  document.getElementById("kpiTotalTrends").textContent = `${picks.length} kèo (${shockCount} tin sốc)`;
+  document.getElementById("kpiLastScan").textContent = "Cập nhật: " + formatTime(d.scanned_at);
+  document.getElementById("kpiTotalViews").textContent = (d.x_api_connected ? "" : "~") + fmtNum(d.total_views);
+  document.getElementById("kpiViewsNote").textContent = `${fmtNum(d.total_comments)} bình luận trên X Nhật`;
+  document.getElementById("kpiTikTokPlays").textContent = fmtNum(d.tiktok_total_plays || 0);
+  document.getElementById("kpiTikTokMeta").textContent = `${d.tiktok_total_videos || 0} video • ${fmtNum(d.tiktok_total_comments || 0)} cmt TikTok JP`;
+
+  const topPick = picks[0] || d.trends[0];
+  document.getElementById("kpiTopKeyword").textContent = topPick ? topPick.vi_title || topPick.keyword : "--";
+  document.getElementById("kpiTopKeyword").title = topPick ? topPick.vi_title || topPick.keyword : "";
+  document.getElementById("kpiTopScore").textContent = picks[0]
+    ? `${picks[0].signal_label} • Điểm nổ ${picks[0].explosion_score}/100`
+    : topPick
+    ? `Độ Sốc ${topPick.shock_score}/100`
+    : "Điểm Nổ View: --";
+
+  document.getElementById("tabTodayCount").textContent = picks.length;
+  document.getElementById("tabTrendsCount").textContent = d.trends.length;
+  document.getElementById("tabTiktokCount").textContent = (d.tiktok_videos || []).length;
+  document.getElementById("tabViralCount").textContent = d.viral_tweets?.length || 0;
+
+  const genreSelect = document.getElementById("genreFilter");
+  const prevGenre = genreSelect.value;
+  const genres = Array.from(new Set(d.trends.map((t) => t.genre))).sort();
+  genreSelect.innerHTML = `<option value="ALL">Tất cả chủ đề (${d.trends.length})</option>`;
+  genres.forEach((g) => {
+    const opt = document.createElement("option");
+    opt.value = g;
+    opt.textContent = g;
+    genreSelect.appendChild(opt);
+  });
+  if (genres.includes(prevGenre)) genreSelect.value = prevGenre;
+
+  const chartPool =
+    state.shockFilterMode === "shock_only"
+      ? d.trends.filter((t) => t.is_shock_news).slice(0, 10)
+      : d.trends.slice(0, 10);
+  renderChart(chartPool.length ? chartPool : d.trends.slice(0, 10));
+  renderTodayPicks();
+  renderTable();
+  renderTikTokTab();
+  renderViralTab();
+}
+
+function renderTodayPicks() {
+  const grid = document.getElementById("todayPicksGrid");
+  const picks = state.scanData?.today_picks || [];
+  if (!picks.length) {
+    grid.innerHTML = `<div class="viral-card muted">Chưa có kèo đối chiếu nào. Hãy bấm <strong>⚡ Quét X + TikTok</strong> ở góc trên phải!</div>`;
+    return;
+  }
+
+  grid.innerHTML = picks
+    .map(
+      (p) => `
+    <article class="pick-card">
+      <div class="pick-head">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="rank-badge ${p.rank <= 3 ? "rank-" + p.rank : ""}">#${p.rank}</span>
+          <span class="signal-badge sig-${escapeHtml(p.signal_type)}">${escapeHtml(p.signal_label)}</span>
+          ${p.hours_ago != null ? `<span class="pill pill-muted">⏱ ${p.hours_ago}h trước</span>` : `<span class="pill pill-muted">⏱ 24h</span>`}
+        </div>
+        <span class="pick-score">Nổ View: ${p.explosion_score}/100</span>
+      </div>
+
+      <h3 style="font-size:1rem; line-height:1.4; color:#fff;">${escapeHtml(p.vi_title)}</h3>
+
+      ${p.vi_description ? `<div class="vi-desc-box shock-highlight" style="margin-top:0; max-width:none;">${escapeHtml(p.vi_description)}</div>` : ""}
+
+      <div class="pick-compare-strip">
+        <div class="compare-box">
+          <span class="muted">𝕏 Tín hiệu trên X Nhật</span>
+          <strong>${p.x_views ? fmtNum(p.x_views) + " views • " + fmtNum(p.x_comments) + " cmt" : "Chưa nổi bật trên X"}</strong>
+        </div>
+        <div class="compare-box">
+          <span class="muted">🎵 Tín hiệu trên TikTok Nhật</span>
+          <strong>${p.tiktok_plays ? fmtNum(p.tiktok_plays) + " plays • " + fmtNum(p.tiktok_comments) + " cmt" : "Chưa bão hòa (Cơ hội đầu sóng!)"}</strong>
+        </div>
+      </div>
+
+      <div class="why-box">
+        <strong>🎯 Vì sao dễ nổ view hôm nay:</strong> ${escapeHtml(p.why_explode_today)}<br/>
+        <span class="muted" style="color:#a7f3d0;"><strong>Định dạng đề xuất:</strong> ${escapeHtml(p.suggested_format)}</span>
+      </div>
+
+      <div class="viral-card-footer" style="margin-top:auto; padding-top:4px;">
+        <div class="action-cell">
+          ${p.x_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(p.x_url)}" target="_blank" rel="noopener">Mở X ↗</a>` : ""}
+          ${p.tiktok_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(p.tiktok_url)}" target="_blank" rel="noopener">Mở TikTok ↗</a>` : ""}
+        </div>
+        <button class="btn btn-primary btn-sm" data-pick-studio="${p.rank}">⚡ Tạo Kịch Bản Nổ View</button>
+      </div>
+    </article>
+  `
+    )
+    .join("");
+}
+
+function renderTikTokTab() {
+  const grid = document.getElementById("tiktokVideosGrid");
+  const vids = state.scanData?.tiktok_videos || [];
+  if (!vids.length) {
+    grid.innerHTML = `<div class="viral-card muted">Chưa có video TikTok Nhật nào trong lần quét này.</div>`;
+    return;
+  }
+
+  grid.innerHTML = vids
+    .map(
+      (v) => `
+    <article class="tt-card">
+      <div class="tt-top">
+        ${v.cover_url ? `<img class="tt-cover" src="${escapeHtml(v.cover_url)}" alt="" loading="lazy" />` : ""}
+        <div style="flex:1; min-width:0;">
+          <div style="display:flex; justify-content:space-between; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:5px;">
+            <strong style="font-size:0.86rem;">@${escapeHtml(v.author_handle)}</strong>
+            <div style="display:flex; gap:5px; align-items:center;">
+              <span class="pill pill-muted">⏱ ${v.hours_ago}h trước</span>
+              <span class="pill ${v.is_shock_news ? "pill-rose" : "pill-cyan"}">Độ nóng: ${v.shock_score}</span>
+            </div>
+          </div>
+          <div style="font-weight:700; font-size:0.92rem; color:#fff; margin-bottom:4px;">${escapeHtml(v.vi_title || v.title)}</div>
+          <div class="jp-orig-line" style="margin-top:0;">🎵 ${escapeHtml(v.title.slice(0, 120))}</div>
+        </div>
+      </div>
+
+      ${v.vi_description ? `<div class="vi-desc-box" style="margin-top:0; max-width:none;">🇻🇳 ${escapeHtml(v.vi_description)}</div>` : ""}
+
+      <div class="viral-card-footer" style="margin-top:auto;">
+        <div class="metrics-inline">
+          <span>▶ <strong>${fmtNum(v.plays)}</strong></span>
+          <span>⚡ <strong>${fmtNum(v.views_per_hour)}/h</strong></span>
+          <span>💬 <strong>${fmtNum(v.comments)}</strong></span>
+          <span>↗ <strong>${fmtNum(v.shares)}</strong></span>
+        </div>
+        <div class="action-cell">
+          <a class="btn btn-secondary btn-sm" href="${escapeHtml(v.url)}" target="_blank" rel="noopener">Xem ↗</a>
+          <button class="btn btn-primary btn-sm" data-tiktok-studio="${escapeHtml(v.id)}">⚡ Kịch bản</button>
+        </div>
+      </div>
+    </article>
+  `
+    )
+    .join("");
+}
+
+async function runGeminiDailyPicks() {
+  const btn = document.getElementById("runDailyAiBtn");
+  const txt = document.getElementById("dailyAiBtnText");
+  const errBox = document.getElementById("dailyAiError");
+  const box = document.getElementById("dailyAiBox");
+  errBox.classList.add("hidden");
+
+  btn.classList.add("loading");
+  btn.disabled = true;
+  txt.textContent = "Gemini đang đối chiếu X × TikTok...";
+
+  try {
+    const res = await fetch("/api/ai/daily-picks", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Không thể phân tích kèo hôm nay.");
+
+    const b = data.brief || {};
+    box.innerHTML = `
+      <div class="ai-block-head" style="margin-bottom:8px;">
+        <h3>🧠 ${escapeHtml(b.brief_headline || "Báo Cáo Chốt Kèo Nổ View Hôm Nay")}</h3>
+        <span class="pill pill-ok">${escapeHtml(data.model_used || "")}</span>
+      </div>
+      <p class="small" style="color:#dbeafe; margin-bottom:10px;">${escapeHtml(b.market_pulse || "")}</p>
+      ${(b.top_picks || [])
+        .map(
+          (item) => `
+        <div class="daily-ai-pick">
+          <div class="pick-head" style="margin-bottom:6px;">
+            <strong style="font-size:0.96rem; color:#fff;">#${item.rank}. ${escapeHtml(item.topic_vi)}</strong>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span class="pill pill-rose">Xác suất nổ: ${item.explosion_probability}%</span>
+              <span class="pill pill-cyan">Cạnh tranh: ${escapeHtml(item.competition_level)}</span>
+            </div>
+          </div>
+          <div class="vi-desc-box shock-highlight" style="margin-top:0; max-width:none;">🇻🇳 ${escapeHtml(item.vi_summary)}</div>
+          <p class="small muted" style="margin-top:7px;"><strong>Đối chiếu X × TikTok:</strong> ${escapeHtml(item.cross_platform_insight)}</p>
+          <p class="small" style="margin-top:6px; color:#fde68a;"><strong>🔥 Hook 3 giây nên dùng ngay:</strong> "${escapeHtml(item.winning_hook_3s)}"</p>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; flex-wrap:wrap; gap:8px;">
+            <span class="small" style="color:#6ee7b7;">⏰ ${escapeHtml(item.best_platform_and_timing)}</span>
+            <button class="btn btn-ghost-sm" data-copy-text="${escapeHtml(item.winning_hook_3s)}">Copy Hook 3s</button>
+          </div>
+        </div>
+      `
+        )
+        .join("")}
+    `;
+    box.classList.remove("hidden");
+    showToast("Gemini đã chốt xong Top 5 kèo dễ nổ view nhất hôm nay!");
+  } catch (err) {
+    errBox.textContent = "⚠ " + err.message;
+    errBox.classList.remove("hidden");
+  } finally {
+    btn.classList.remove("loading");
+    btn.disabled = false;
+    txt.textContent = "🧠 Gemini AI Chốt Kèo Hôm Nay";
+  }
+}
+
+function renderChart(topTrends) {
+  const ctx = document.getElementById("trendsChart").getContext("2d");
+  if (state.chart) state.chart.destroy();
+
+  const labels = topTrends.map((t) => {
+    const lbl = t.vi_title || t.keyword;
+    return lbl.length > 20 ? lbl.slice(0, 20) + "…" : lbl;
+  });
+  const viewsData = topTrends.map((t) => Math.round(t.estimated_views / 1000));
+  const commentsData = topTrends.map((t) => t.total_comments);
+
+  state.chart = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: "Lượt Xem trên X (Nghìn Views)",
+          data: viewsData,
+          backgroundColor: "rgba(56, 189, 248, 0.72)",
+          borderColor: "#38bdf8",
+          borderWidth: 1,
+          borderRadius: 6,
+          yAxisID: "y",
+        },
+        {
+          label: "Bình Luận & Quote trên X",
+          data: commentsData,
+          backgroundColor: "rgba(255, 51, 102, 0.82)",
+          borderColor: "#ff3366",
+          borderWidth: 1,
+          borderRadius: 6,
+          yAxisID: "y1",
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: {
+          labels: { color: "#cbd5e1", font: { family: "Inter, Noto Sans JP" } },
+        },
+      },
+      scales: {
+        x: {
+          ticks: { color: "#94a3b8", font: { size: 11 } },
+          grid: { color: "rgba(35, 45, 66, 0.35)" },
+        },
+        y: {
+          type: "linear",
+          position: "left",
+          title: { display: true, text: "Views (K)", color: "#38bdf8" },
+          ticks: { color: "#7dd3fc" },
+          grid: { color: "rgba(35, 45, 66, 0.45)" },
+        },
+        y1: {
+          type: "linear",
+          position: "right",
+          title: { display: true, text: "Comments", color: "#ff6b8f" },
+          ticks: { color: "#fda4af" },
+          grid: { drawOnChartArea: false },
+        },
+      },
+    },
+  });
+}
+
+function renderTable() {
+  const tbody = document.getElementById("trendsTableBody");
+  if (!state.scanData || !state.scanData.trends) return;
+
+  const q = document.getElementById("filterInput").value.trim().toLowerCase();
+  const genre = document.getElementById("genreFilter").value;
+  const sortBy = document.getElementById("sortBy").value;
+
+  let list = state.scanData.trends.filter((t) => {
+    if (state.shockFilterMode === "shock_only" && !t.is_shock_news) return false;
+    if (genre !== "ALL" && t.genre !== genre) return false;
+    if (q) {
+      const hay = [t.keyword, t.vi_title, t.vi_description, t.genre, ...(t.shock_tags || [])]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  list.sort((a, b) => {
+    if (sortBy === "rank") return a.rank - b.rank;
+    return (b[sortBy] || 0) - (a[sortBy] || 0);
+  });
+
+  document.getElementById("tableCountInfo").textContent = `Hiển thị ${list.length} / ${state.scanData.trends.length} chủ đề X`;
+
+  if (list.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">Chưa có chủ đề tin sốc nào khớp bộ lọc. Hãy gắn <strong>X API Key</strong> trong <strong>⚙ Cài đặt API</strong> để quét trực tiếp hàng chục bài tin sốc trên X, hoặc chuyển sang <strong>🌐 Tất cả Trend Nhật</strong>.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = list
+    .map((t, idx) => {
+      const displayRank = idx + 1;
+      const rankClass = displayRank <= 3 ? `rank-${displayRank}` : "";
+      const shockTagHtml = (t.shock_tags || [])
+        .map((tag) => `<span class="shock-tag">🔥 ${escapeHtml(tag)}</span>`)
+        .join("");
+
+      const viTitle = t.vi_title || t.keyword;
+      const viDescHtml = t.vi_description
+        ? `<div class="vi-desc-box ${t.is_shock_news ? "shock-highlight" : ""}">${escapeHtml(t.vi_description)}</div>`
+        : "";
+
+      return `
+        <tr>
+          <td><span class="rank-badge ${rankClass}">${displayRank}</span></td>
+          <td>
+            <div class="kw-main" data-open-idx="${t.rank}">${escapeHtml(viTitle)}</div>
+            ${viDescHtml}
+            <div class="jp-orig-line">𝕏 Gốc: ${escapeHtml(t.keyword)}</div>
+            ${shockTagHtml ? `<div class="kw-chips">${shockTagHtml}</div>` : ""}
+          </td>
+          <td>
+            <span class="pill ${t.is_shock_news ? "pill-rose" : "pill-muted"}">${escapeHtml(t.genre)}</span>
+            <span class="metric-sub" style="margin-top:4px;">${escapeHtml((t.sources || []).join(" + "))}</span>
+            ${t.hours_ago != null ? `<span class="metric-sub" style="color:#6ee7b7;">⏱ ${t.hours_ago}h trước</span>` : ""}
+          </td>
+          <td>
+            <div class="viral-bar-wrap">
+              <div class="viral-bar"><div class="viral-bar-fill" style="width:${Math.min(100, t.shock_score)}%"></div></div>
+              <strong style="font-size:0.84rem; color:#ff6b8f;">${t.shock_score}</strong>
+            </div>
+            <span class="metric-sub">Viral: ${t.viral_score}</span>
+          </td>
+          <td>
+            <span class="metric-strong" style="color:#7dd3fc;">${t.views_exact ? "" : "~"}${fmtNum(t.estimated_views)}</span>
+            <span class="metric-sub">${t.views_exact ? "View thật X" : "Ước tính X"}</span>
+          </td>
+          <td>
+            <span class="metric-strong" style="color:#fda4af;">${fmtNum(t.total_comments)}</span>
+            <span class="metric-sub">reply + quote</span>
+          </td>
+          <td>
+            <div class="action-cell">
+              <button class="btn btn-secondary btn-sm" data-open-idx="${t.rank}">Soi X</button>
+              <button class="btn btn-primary btn-sm" data-studio-idx="${t.rank}">⚡ Content sốc</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderViralTab() {
+  const d = state.scanData;
+  if (!d) return;
+
+  const vtGrid = document.getElementById("viralTweetsGrid");
+  if (!d.viral_tweets || d.viral_tweets.length === 0) {
+    vtGrid.innerHTML = `
+      <div class="viral-card">
+        <h3 style="margin-bottom:6px;">Cần kết nối X API để quét trực tiếp bài đăng Tin Sốc trên X</h3>
+        <p class="muted small" style="margin-bottom:12px;">
+          Công cụ đã gỡ bỏ hoàn toàn Yahoo và chỉ lấy dữ liệu trực tiếp từ nền tảng X (Twitter). Hãy bấm nút bên dưới để nhập key <strong>TwitterAPI.io</strong>, <strong>X API v2 Bearer Token</strong>, <strong>RapidAPI</strong> hoặc <strong>Apify</strong> — ngay sau khi lưu và bấm Quét, tab này sẽ tự động kéo hàng loạt bài tin sốc/tranh cãi đang bùng nổ trên X Nhật kèm lượt view thật, bình luận và 2–3 dòng mô tả tiếng Việt.
+        </p>
+        <button class="btn btn-primary btn-sm" id="openSettingsFromViralBtn">⚙ Mở Cài Đặt X API</button>
+      </div>
+    `;
+    document.getElementById("openSettingsFromViralBtn")?.addEventListener("click", openSettingsModal);
+    return;
+  }
+
+  vtGrid.innerHTML = d.viral_tweets
+    .map(
+      (v) => `
+    <div class="viral-card">
+      <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:8px; align-items:center; flex-wrap:wrap;">
+        <div>
+          <strong>${escapeHtml(v.author_name || "X User")}</strong>
+          <span class="muted small">@${escapeHtml(v.author_handle || "x_jp")} ${v.created_at ? "• " + escapeHtml(v.created_at) : ""}</span>
+        </div>
+        <div class="kw-chips" style="margin-top:0;">
+          ${(v.shock_tags || []).map((t) => `<span class="shock-tag">🔥 ${escapeHtml(t)}</span>`).join("")}
+        </div>
+      </div>
+      ${
+        v.vi_description
+          ? `<div class="vi-desc-box shock-highlight" style="margin-top:0; margin-bottom:9px; max-width:none;">🇻🇳 ${escapeHtml(v.vi_description)}</div>`
+          : ""
+      }
+      <div class="jp-orig-line" style="margin-bottom:10px;">𝕏 ${escapeHtml(v.text)}</div>
+      <div class="viral-card-footer">
+        <div class="metrics-inline">
+          <span>👁 <strong>${v.views_estimated ? "~" : ""}${fmtNum(v.views)}</strong> views</span>
+          <span>💬 <strong>${fmtNum(v.replies + v.quotes)}</strong> bình luận</span>
+          <span>🔁 <strong>${fmtNum(v.retweets)}</strong> RT</span>
+          <span>❤️ <strong>${fmtNum(v.likes)}</strong> like</span>
+        </div>
+        <div class="action-cell">
+          <a class="btn btn-secondary btn-sm" href="${escapeHtml(v.url)}" target="_blank" rel="noopener">Mở X ↗</a>
+          <button class="btn btn-primary btn-sm" data-viral-studio="${escapeHtml(v.id)}">⚡ Tạo Content Sốc</button>
+        </div>
+      </div>
+    </div>
+  `
+    )
+    .join("");
+}
+
+function renderHistory() {
+  const wrap = document.getElementById("historyList");
+  if (!state.historyItems.length) {
+    wrap.innerHTML = `<div class="viral-card muted">Chưa có content AI nào được lưu. Hãy chọn một tin sốc trên X Nhật và bấm "⚡ Content sốc"!</div>`;
+    return;
+  }
+
+  wrap.innerHTML = state.historyItems
+    .map((item) => {
+      const c = item.content || {};
+      const firstHeadline = (c.catchy_headlines && c.catchy_headlines[0]) || c.topic_keyword || item.keyword;
+      return `
+      <div class="history-card">
+        <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+          <span class="pill pill-rose">${escapeHtml((item.keyword || "").slice(0, 32))}</span>
+          <span class="muted small">${formatTime(item.created_at)}</span>
+        </div>
+        <h3>${escapeHtml(firstHeadline)}</h3>
+        <div class="vi-desc-box" style="margin-top:0; max-width:none;">${escapeHtml((c.vietnamese_summary || "").slice(0, 210))}...</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:auto; padding-top:6px;">
+          <span class="pill pill-muted">${escapeHtml(item.model_used)}</span>
+          <div class="action-cell">
+            <button class="btn btn-secondary btn-sm" data-view-history="${item.id}">Xem đầy đủ</button>
+            <button class="btn btn-ghost-sm" data-delete-history="${item.id}">Xóa</button>
+          </div>
+        </div>
+      </div>
+    `;
+    })
+    .join("");
+}
+
+// --- Drawer & Detail ---
+function openDrawerBase(keyword, openStudio = false, trendObj = null) {
+  state.activeTrend = trendObj || {
+    keyword,
+    search_query: keyword,
+    vi_title: keyword,
+    vi_description: "",
+    genre: "Tìm kiếm X Nhật",
+    tweet_volume: 0,
+    estimated_views: 0,
+    total_comments: 0,
+    x_search_url: `https://x.com/search?q=${encodeURIComponent(keyword)}&f=top`,
+  };
+  state.activeDetail = null;
+
+  document.getElementById("drawerTitle").textContent = state.activeTrend.vi_title || keyword;
+  document.getElementById("drawerGenre").textContent = state.activeTrend.genre || "X Japan";
+
+  const viDescEl = document.getElementById("drawerViDesc");
+  if (state.activeTrend.vi_description) {
+    viDescEl.textContent = state.activeTrend.vi_description;
+    viDescEl.classList.remove("hidden");
+  } else {
+    viDescEl.classList.add("hidden");
+  }
+
+  const sq = state.activeTrend.search_query || keyword;
+  document.getElementById("drawerXLink").href =
+    state.activeTrend.top_tweet_url ||
+    state.activeTrend.x_search_url ||
+    `https://x.com/search?q=${encodeURIComponent(sq)}&f=top`;
+
+  document.getElementById("drawerWarning").classList.add("hidden");
+  document.getElementById("aiErrorBox").classList.add("hidden");
+  document.getElementById("aiOutputArea").innerHTML = `
+    <div class="empty-studio">
+      <div class="empty-icon">⚡</div>
+      <h3>Sẵn sàng tạo bộ Content Tin Sốc & Tranh Cãi Từ X</h3>
+      <p class="muted">Gemini AI sẽ đọc các bài đăng & bình luận thực tế trên X Nhật về chủ đề này, viết 2-3 dòng mô tả tiếng Việt rõ ràng kèm tiêu đề giật tít, kịch bản TikTok/Reels 45-60s, bài Facebook & Thread X.</p>
+    </div>
+  `;
+
+  document.getElementById("drawerBackdrop").classList.remove("hidden");
+  document.getElementById("detailDrawer").classList.remove("hidden");
+  switchDrawerTab(openStudio ? "studio" : "posts");
+}
+
+function closeDrawer() {
+  document.getElementById("drawerBackdrop").classList.add("hidden");
+  document.getElementById("detailDrawer").classList.add("hidden");
+}
+
+function switchDrawerTab(tabName) {
+  document.querySelectorAll(".dtab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.dtab === tabName);
+  });
+  document.querySelectorAll(".dtab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `dtab-${tabName}`);
+  });
+}
+
+async function openTrendDrawerByObj(trendObj, openStudio = false) {
+  openDrawerBase(trendObj.keyword, openStudio, trendObj);
+
+  const loadingEl = document.getElementById("drawerPostsLoading");
+  const listEl = document.getElementById("drawerPostsList");
+  loadingEl.classList.remove("hidden");
+  listEl.innerHTML = "";
+  ["dsViews", "dsComments", "dsLikes", "dsRetweets", "dsEngRate"].forEach(
+    (id) => (document.getElementById(id).textContent = "...")
+  );
+
+  try {
+    const params = new URLSearchParams({
+      keyword: trendObj.keyword,
+      search_query: trendObj.search_query || "",
+      limit: "20",
+    });
+    const res = await fetch(`/api/trend/detail?${params.toString()}`);
+    const detail = await res.json();
+    state.activeDetail = detail;
+
+    const st = detail.stats || {};
+    document.getElementById("drawerProvider").textContent = detail.x_api_connected
+      ? `X API: ${detail.provider_used}${detail.views_exact ? " (View thật)" : ""}`
+      : "Chưa gắn X API Key";
+    document.getElementById("dsViews").textContent = (detail.views_exact ? "" : "~") + fmtNum(st.total_views);
+    document.getElementById("dsComments").textContent = fmtNum(st.total_comments);
+    document.getElementById("dsLikes").textContent = fmtNum(st.total_likes);
+    document.getElementById("dsRetweets").textContent = fmtNum(st.total_retweets);
+    document.getElementById("dsEngRate").textContent = (st.avg_engagement_rate || 0) + "%";
+
+    if (detail.warning) {
+      const dw = document.getElementById("drawerWarning");
+      dw.textContent = "⚠ " + detail.warning;
+      dw.classList.remove("hidden");
+    }
+
+    renderPostsList(detail.posts || [], detail.top_comments || []);
+  } catch (err) {
+    listEl.innerHTML = `<div class="banner banner-error">Lỗi tải bài đăng X: ${escapeHtml(err.message)}</div>`;
+  } finally {
+    loadingEl.classList.add("hidden");
+  }
+}
+
+function renderPostsList(posts, comments = []) {
+  const listEl = document.getElementById("drawerPostsList");
+  if (!posts.length) {
+    listEl.innerHTML = `
+      <div class="post-card">
+        <p class="muted small" style="margin-bottom:10px;">Chưa tải được bài đăng & bình luận chi tiết từ X vì chưa kết nối X API Key.</p>
+        <button class="btn btn-primary btn-sm" id="openSettingsFromDrawerBtn">⚙ Gắn X API Key Ngay</button>
+      </div>
+    `;
+    document.getElementById("openSettingsFromDrawerBtn")?.addEventListener("click", openSettingsModal);
+    return;
+  }
+
+  const renderCard = (p, isReply = false) => `
+    <article class="post-card" style="${isReply ? "border-left: 3px solid var(--amber);" : ""}">
+      <div class="post-head">
+        <div class="post-author">
+          ${p.author_avatar ? `<img class="post-avatar" src="${escapeHtml(p.author_avatar)}" alt="" loading="lazy" />` : `<div class="post-avatar"></div>`}
+          <div>
+            <div class="post-name">${isReply ? "💬 Bình luận • " : ""}${escapeHtml(p.author_name)} ${p.verified ? "✓" : ""}</div>
+            <div class="post-handle">@${escapeHtml(p.author_handle)} ${p.created_at ? "• " + escapeHtml(p.created_at) : ""}</div>
+          </div>
+        </div>
+        <a class="small" href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Mở X ↗</a>
+      </div>
+      ${p.vi_translation ? `<div class="post-vi-box">🇻🇳 ${escapeHtml(p.vi_translation)}</div>` : ""}
+      <div class="post-jp-orig">𝕏 ${escapeHtml(p.text)}</div>
+      <div class="metrics-inline">
+        <span>👁 <strong>${p.views_estimated ? "~" : ""}${fmtNum(p.views)}</strong> views</span>
+        <span>💬 <strong>${fmtNum(p.replies)}</strong> reply</span>
+        <span>🗨 <strong>${fmtNum(p.quotes)}</strong> quote</span>
+        <span>🔁 <strong>${fmtNum(p.retweets)}</strong> RT</span>
+        <span>❤️ <strong>${fmtNum(p.likes)}</strong> like</span>
+      </div>
+    </article>
+  `;
+
+  let html = posts.map((p) => renderCard(p, false)).join("");
+  if (comments && comments.length > 0 && comments[0].source === "twitterapi_io_reply") {
+    html += `<h3 style="margin: 14px 0 4px; font-size:0.94rem;">💬 Bình Luận (Replies) Trực Tiếp Trên X</h3>`;
+    html += comments.map((c) => renderCard(c, true)).join("");
+  }
+  listEl.innerHTML = html;
+}
+
+// --- Gemini AI Generation ---
+async function triggerGeminiGeneration() {
+  if (!state.activeTrend) return;
+  const btn = document.getElementById("generateAiBtn");
+  const txt = document.getElementById("aiBtnText");
+  const errBox = document.getElementById("aiErrorBox");
+  errBox.classList.add("hidden");
+
+  btn.classList.add("loading");
+  btn.disabled = true;
+  txt.textContent = "Gemini đang phân tích tin X Nhật & viết kịch bản...";
+
+  try {
+    const payload = {
+      keyword: state.activeTrend.keyword,
+      search_query: state.activeTrend.search_query || "",
+      vi_description: state.activeTrend.vi_description || "",
+      tone: state.selectedTone,
+      custom_angle: document.getElementById("customAngleInput").value.trim(),
+      posts: state.activeDetail?.posts || [],
+      tweet_volume: state.activeTrend.tweet_volume || 0,
+      total_views: state.activeDetail?.stats?.total_views || state.activeTrend.estimated_views || 0,
+      total_comments: state.activeDetail?.stats?.total_comments || state.activeTrend.total_comments || 0,
+    };
+
+    const res = await fetch("/api/ai/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "Không thể gọi Gemini API.");
+    }
+
+    renderAiPack(data.content, data.model_used);
+    loadHistory();
+    showToast("Đã tạo xong bộ content tin sốc bằng Gemini!");
+  } catch (err) {
+    errBox.textContent = "⚠ " + err.message;
+    errBox.classList.remove("hidden");
+  } finally {
+    btn.classList.remove("loading");
+    btn.disabled = false;
+    txt.textContent = "⚡ Phân Tích Tin Nhật & Sinh Content Sốc Bằng Gemini";
+  }
+}
+
+function renderAiPack(c, modelUsed = "") {
+  const area = document.getElementById("aiOutputArea");
+  const script = c.tiktok_reels_script || {};
+  const fullVideoScript = `[MÔ TẢ NỘI DUNG]\n${script.vi_overview || ""}\n\n[HOOK 3 GIÂY]\n${script.hook_3s || ""}\n\n[HÌNH ẢNH / B-ROLL]\n${script.visual_cue || ""}\n\n[LỜI THOẠI 45-60S]\n${script.body_script || ""}\n\n[CTA KÉO COMMENT]\n${script.cta_comment_bait || ""}`;
+  const fullThread = (c.x_thread || []).map((t, i) => `${i + 1}/ ${t}`).join("\n\n");
+  const hashtagsStr = (c.hashtags || []).join(" ");
+
+  area.innerHTML = `
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>🇻🇳 Mô Tả Chi Tiết Sự Việc Trên X Nhật</h3>
+        ${modelUsed ? `<span class="pill pill-ok">${escapeHtml(modelUsed)}</span>` : ""}
+      </div>
+      <div class="vi-desc-box shock-highlight" style="margin-top:0; max-width:none;">${escapeHtml(c.vietnamese_summary)}</div>
+      <p class="small muted" style="margin-top:8px;"><strong>Tâm điểm gây sốc / tranh cãi trên X:</strong> ${escapeHtml(c.why_trending_in_japan)}</p>
+    </div>
+
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>💬 Luồng Bình Luận Người Dùng X Nhật</h3>
+      </div>
+      <p class="pre-wrap">${escapeHtml(c.netizen_sentiment)}</p>
+    </div>
+
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>🔥 3 Góc Khai Thác Content Sốc & Tranh Cãi</h3>
+      </div>
+      ${(c.shock_angles || [])
+        .map(
+          (a) => `
+        <div class="angle-card">
+          <div class="angle-top">
+            <strong>${escapeHtml(a.angle_title)}</strong>
+            <span class="pill pill-rose">${escapeHtml(a.hook_type)} • ${a.viral_potential}/10</span>
+          </div>
+          ${a.vi_context_summary ? `<div class="post-vi-box" style="margin:6px 0;">🇻🇳 ${escapeHtml(a.vi_context_summary)}</div>` : ""}
+          <p class="small muted">${escapeHtml(a.explanation)}</p>
+        </div>
+      `
+        )
+        .join("")}
+    </div>
+
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>🎯 5 Tiêu Đề Giật Tít (Hooks)</h3>
+      </div>
+      ${(c.catchy_headlines || [])
+        .map(
+          (h, idx) => `
+        <div class="headline-row">
+          <span>${idx + 1}. ${escapeHtml(h)}</span>
+          <button class="btn btn-ghost-sm" data-copy-text="${escapeHtml(h)}">Copy</button>
+        </div>
+      `
+        )
+        .join("")}
+    </div>
+
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>🎬 Kịch Bản Video Ngắn 45-60s (TikTok / Reels / Shorts)</h3>
+        <button class="btn btn-secondary btn-sm" id="copyScriptBtn">Copy kịch bản</button>
+      </div>
+      ${
+        script.vi_overview
+          ? `<div class="script-part"><span class="script-tag">Mô tả nội dung clip</span><div class="post-vi-box" style="margin-bottom:0;">${escapeHtml(script.vi_overview)}</div></div>`
+          : ""
+      }
+      <div class="script-part">
+        <span class="script-tag">Hook 3 giây đầu</span>
+        <p class="pre-wrap"><strong>${escapeHtml(script.hook_3s)}</strong></p>
+      </div>
+      <div class="script-part">
+        <span class="script-tag">Gợi ý hình ảnh / B-roll</span>
+        <p class="pre-wrap muted">${escapeHtml(script.visual_cue)}</p>
+      </div>
+      <div class="script-part">
+        <span class="script-tag">Lời thoại chính</span>
+        <p class="pre-wrap">${escapeHtml(script.body_script)}</p>
+      </div>
+      <div class="script-part">
+        <span class="script-tag">CTA kéo bình luận</span>
+        <p class="pre-wrap" style="color:#7dd3fc;">${escapeHtml(script.cta_comment_bait)}</p>
+      </div>
+    </div>
+
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>📘 Bài Đăng Facebook / Fanpage</h3>
+        <button class="btn btn-secondary btn-sm" id="copyFbBtn">Copy bài FB</button>
+      </div>
+      <div class="pre-wrap">${escapeHtml(c.facebook_post)}</div>
+    </div>
+
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>🧵 Chuỗi Thread X / Threads</h3>
+        <button class="btn btn-secondary btn-sm" id="copyThreadBtn">Copy Thread</button>
+      </div>
+      ${(c.x_thread || [])
+        .map((t, idx) => `<div class="thread-item"><strong>${idx + 1}/</strong> ${escapeHtml(t)}</div>`)
+        .join("")}
+    </div>
+
+    <div class="ai-block">
+      <div class="ai-block-head">
+        <h3>#️⃣ Hashtags Gợi Ý</h3>
+        <button class="btn btn-secondary btn-sm" id="copyTagsBtn">Copy tags</button>
+      </div>
+      <p class="small" style="color:#7dd3fc;">${escapeHtml(hashtagsStr)}</p>
+    </div>
+
+    <div class="fact-box">
+      <strong>🛡 Lưu ý kiểm chứng (Fact-check):</strong> ${escapeHtml(c.fact_check_note)}
+    </div>
+  `;
+
+  document.getElementById("copyScriptBtn")?.addEventListener("click", () => copyText(fullVideoScript));
+  document.getElementById("copyFbBtn")?.addEventListener("click", () => copyText(c.facebook_post || ""));
+  document.getElementById("copyThreadBtn")?.addEventListener("click", () => copyText(fullThread));
+  document.getElementById("copyTagsBtn")?.addEventListener("click", () => copyText(hashtagsStr));
+}
+
+// --- Settings Modal ---
+function toggleProviderFields() {
+  const val = document.getElementById("setXProvider").value;
+  document.getElementById("providerFieldTwitterApi").classList.toggle("hidden", val !== "twitterapi_io");
+  document.getElementById("providerFieldXOfficial").classList.toggle("hidden", val !== "x_official");
+  document.getElementById("providerFieldRapidApi").classList.toggle("hidden", val !== "rapidapi");
+  document.getElementById("providerFieldApify").classList.toggle("hidden", val !== "apify");
+}
+
+function openSettingsModal() {
+  const s = state.settings;
+  if (s) {
+    document.getElementById("setGeminiKey").value = "";
+    document.getElementById("setGeminiKey").placeholder = s.gemini_configured
+      ? `Đã lưu (${s.gemini_key_masked}) — để trống để giữ nguyên`
+      : "Nhập AIza... từ Google AI Studio";
+    document.getElementById("setGeminiModel").value = s.gemini_model || "gemini-4-hydrogen";
+    document.getElementById("setXProvider").value = s.x_provider && s.x_provider !== "none" ? s.x_provider : "twitterapi_io";
+    document.getElementById("setTwitterApiKey").value = "";
+    document.getElementById("setTwitterApiKey").placeholder = s.twitterapi_io_configured
+      ? "Đã lưu key — để trống để giữ nguyên"
+      : "Nhập X-API-Key từ twitterapi.io";
+    document.getElementById("setXBearerToken").value = "";
+    document.getElementById("setXBearerToken").placeholder = s.x_bearer_configured
+      ? "Đã lưu Bearer Token — để trống để giữ nguyên"
+      : "Nhập Bearer Token (AAAA...) từ developer.x.com";
+    document.getElementById("setRapidApiKey").value = "";
+    document.getElementById("setRapidApiHost").value = s.rapidapi_host || "twitter241.p.rapidapi.com";
+    document.getElementById("setApifyToken").value = "";
+    toggleProviderFields();
+  }
+  document.getElementById("settingsModal").classList.remove("hidden");
+}
+
+function closeSettingsModal() {
+  document.getElementById("settingsModal").classList.add("hidden");
+}
+
+async function saveSettingsForm(e) {
+  e.preventDefault();
+  const payload = {
+    gemini_api_key: document.getElementById("setGeminiKey").value.trim(),
+    gemini_model: document.getElementById("setGeminiModel").value,
+    x_provider: document.getElementById("setXProvider").value,
+    twitterapi_io_key: document.getElementById("setTwitterApiKey").value.trim(),
+    x_bearer_token: document.getElementById("setXBearerToken").value.trim(),
+    rapidapi_key: document.getElementById("setRapidApiKey").value.trim(),
+    rapidapi_host: document.getElementById("setRapidApiHost").value.trim() || "twitter241.p.rapidapi.com",
+    apify_api_token: document.getElementById("setApifyToken").value.trim(),
+  };
+
+  const res = await fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  state.settings = await res.json();
+  renderSettingsStatus();
+  closeSettingsModal();
+  showToast("Đã lưu cài đặt API! Bấm '⚡ Quét Trend Nhật' để quét trực tiếp từ X.");
+}
+
+// --- Event Wiring ---
+function initEvents() {
+  document.getElementById("scanNowBtn").addEventListener("click", runLiveScan);
+  document.getElementById("checkUpdateBtn").addEventListener("click", () => checkForAppUpdate(true));
+  document.getElementById("applyUpdateBtn").addEventListener("click", triggerAutoUpdate);
+  document.getElementById("runDailyAiBtn").addEventListener("click", runGeminiDailyPicks);
+  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+    window.location.href = "/api/export/csv";
+  });
+  document.getElementById("openSettingsBtn").addEventListener("click", openSettingsModal);
+  document.getElementById("closeSettingsBtn").addEventListener("click", closeSettingsModal);
+  document.getElementById("cancelSettingsBtn").addEventListener("click", closeSettingsModal);
+  document.getElementById("setXProvider").addEventListener("change", toggleProviderFields);
+  document.getElementById("settingsForm").addEventListener("submit", saveSettingsForm);
+
+  document.getElementById("closeDrawerBtn").addEventListener("click", closeDrawer);
+  document.getElementById("drawerBackdrop").addEventListener("click", closeDrawer);
+  document.getElementById("generateAiBtn").addEventListener("click", triggerGeminiGeneration);
+  document.getElementById("refreshHistoryBtn").addEventListener("click", loadHistory);
+
+  document.getElementById("customSearchForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const kw = document.getElementById("customKeywordInput").value.trim();
+    if (!kw) return;
+    openTrendDrawerByObj(
+      {
+        keyword: kw,
+        search_query: kw,
+        vi_title: kw,
+        vi_description: "",
+        genre: "Tìm kiếm X Nhật",
+        tweet_volume: 0,
+        estimated_views: 0,
+        total_comments: 0,
+      },
+      false
+    );
+  });
+
+  document.querySelectorAll("#shockModeToggle .mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#shockModeToggle .mode-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.shockFilterMode = btn.dataset.mode;
+      renderDashboard();
+    });
+  });
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    });
+  });
+
+  document.querySelectorAll(".dtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchDrawerTab(btn.dataset.dtab));
+  });
+
+  document.querySelectorAll(".tone-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tone-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.selectedTone = btn.dataset.tone;
+    });
+  });
+
+  document.getElementById("filterInput").addEventListener("input", renderTable);
+  document.getElementById("genreFilter").addEventListener("change", renderTable);
+  document.getElementById("sortBy").addEventListener("change", renderTable);
+
+  document.body.addEventListener("click", async (e) => {
+    const openIdxEl = e.target.closest("[data-open-idx]");
+    if (openIdxEl && state.scanData) {
+      const rankNum = Number(openIdxEl.dataset.openIdx);
+      const t = state.scanData.trends.find((x) => x.rank === rankNum);
+      if (t) openTrendDrawerByObj(t, false);
+      return;
+    }
+
+    const studioIdxEl = e.target.closest("[data-studio-idx]");
+    if (studioIdxEl && state.scanData) {
+      const rankNum = Number(studioIdxEl.dataset.studioIdx);
+      const t = state.scanData.trends.find((x) => x.rank === rankNum);
+      if (t) openTrendDrawerByObj(t, true);
+      return;
+    }
+
+    const pickStudioBtn = e.target.closest("[data-pick-studio]");
+    if (pickStudioBtn && state.scanData) {
+      const pRank = Number(pickStudioBtn.dataset.pickStudio);
+      const pk = (state.scanData.today_picks || []).find((x) => x.rank === pRank);
+      if (pk) {
+        const kw = pk.x_keyword || pk.tiktok_title || pk.vi_title;
+        openDrawerBase(kw, true, {
+          keyword: kw,
+          search_query: kw.slice(0, 26),
+          vi_title: pk.vi_title,
+          vi_description: `${pk.vi_description}\n\n[Đối chiếu hôm nay] ${pk.why_explode_today}`,
+          genre: pk.signal_label,
+          tweet_volume: 0,
+          estimated_views: pk.x_views || pk.tiktok_plays,
+          total_comments: pk.x_comments + pk.tiktok_comments,
+          top_tweet_url: pk.x_url || pk.tiktok_url,
+          x_search_url: pk.x_url || pk.tiktok_url,
+        });
+        state.activeDetail = {
+          stats: {
+            total_views: pk.x_views + pk.tiktok_plays,
+            total_comments: pk.x_comments + pk.tiktok_comments,
+            total_likes: 0,
+            total_retweets: pk.tiktok_shares,
+            avg_engagement_rate: 0,
+          },
+          posts: [
+            {
+              id: "pick-" + pk.rank,
+              author_name: pk.signal_label,
+              author_handle: "x_tiktok_radar",
+              text: pk.source_text || kw,
+              vi_translation: pk.vi_description,
+              url: pk.x_url || pk.tiktok_url || "https://x.com",
+              views: pk.x_views || pk.tiktok_plays,
+              views_estimated: false,
+              likes: 0,
+              retweets: pk.tiktok_shares,
+              replies: pk.x_comments + pk.tiktok_comments,
+              quotes: 0,
+            },
+          ],
+        };
+        document.getElementById("dsViews").textContent = fmtNum(pk.x_views + pk.tiktok_plays);
+        document.getElementById("dsComments").textContent = fmtNum(pk.x_comments + pk.tiktok_comments);
+        document.getElementById("dsLikes").textContent = "—";
+        document.getElementById("dsRetweets").textContent = fmtNum(pk.tiktok_shares);
+        document.getElementById("dsEngRate").textContent = pk.explosion_score + "đ";
+        renderPostsList(state.activeDetail.posts);
+      }
+      return;
+    }
+
+    const ttStudioBtn = e.target.closest("[data-tiktok-studio]");
+    if (ttStudioBtn && state.scanData) {
+      const v = (state.scanData.tiktok_videos || []).find((x) => x.id === ttStudioBtn.dataset.tiktokStudio);
+      if (v) {
+        openDrawerBase(v.title, true, {
+          keyword: v.title,
+          search_query: v.title.slice(0, 26),
+          vi_title: v.vi_title || v.title,
+          vi_description: v.vi_description,
+          genre: "TikTok Nhật Bản",
+          tweet_volume: v.shares,
+          estimated_views: v.plays,
+          total_comments: v.comments,
+          top_tweet_url: v.url,
+          x_search_url: v.url,
+        });
+        state.activeDetail = {
+          stats: {
+            total_views: v.plays,
+            total_comments: v.comments,
+            total_likes: v.likes,
+            total_retweets: v.shares,
+            avg_engagement_rate: v.plays ? Number((((v.likes + v.comments + v.shares) / v.plays) * 100).toFixed(2)) : 0,
+          },
+          posts: [
+            {
+              id: v.id,
+              author_name: v.author_name || v.author_handle,
+              author_handle: v.author_handle,
+              text: v.title,
+              vi_translation: v.vi_description,
+              url: v.url,
+              views: v.plays,
+              views_estimated: false,
+              likes: v.likes,
+              retweets: v.shares,
+              replies: v.comments,
+              quotes: 0,
+            },
+          ],
+        };
+        document.getElementById("dsViews").textContent = fmtNum(v.plays);
+        document.getElementById("dsComments").textContent = fmtNum(v.comments);
+        document.getElementById("dsLikes").textContent = fmtNum(v.likes);
+        document.getElementById("dsRetweets").textContent = fmtNum(v.shares);
+        document.getElementById("dsEngRate").textContent = state.activeDetail.stats.avg_engagement_rate + "%";
+        renderPostsList(state.activeDetail.posts);
+      }
+      return;
+    }
+
+    const viralStudioBtn = e.target.closest("[data-viral-studio]");
+    if (viralStudioBtn && state.scanData) {
+      const vt = state.scanData.viral_tweets.find((x) => x.id === viralStudioBtn.dataset.viralStudio);
+      if (vt) {
+        const kw = vt.text.slice(0, 48) + "...";
+        openDrawerBase(kw, true, {
+          keyword: kw,
+          search_query: kw,
+          vi_title: (vt.vi_description || kw).split("\n")[0].slice(0, 80),
+          vi_description: vt.vi_description || "",
+          genre: "Bài X Tin Sốc Nhật",
+          tweet_volume: vt.retweets,
+          estimated_views: vt.views,
+          total_comments: vt.replies + vt.quotes,
+          top_tweet_url: vt.url,
+          x_search_url: vt.url,
+        });
+        state.activeDetail = {
+          stats: {
+            total_views: vt.views,
+            total_comments: vt.replies + vt.quotes,
+            total_likes: vt.likes,
+            total_retweets: vt.retweets,
+            avg_engagement_rate: vt.views
+              ? Number((((vt.likes + vt.retweets + vt.replies + vt.quotes) / vt.views) * 100).toFixed(2))
+              : 0,
+          },
+          posts: [
+            {
+              id: vt.id,
+              author_name: vt.author_name || "X User",
+              author_handle: vt.author_handle || "x_jp",
+              text: vt.text,
+              vi_translation: vt.vi_description || "",
+              url: vt.url,
+              views: vt.views,
+              views_estimated: vt.views_estimated,
+              likes: vt.likes,
+              retweets: vt.retweets,
+              replies: vt.replies,
+              quotes: vt.quotes,
+            },
+          ],
+        };
+        document.getElementById("dsViews").textContent = (vt.views_estimated ? "~" : "") + fmtNum(vt.views);
+        document.getElementById("dsComments").textContent = fmtNum(vt.replies + vt.quotes);
+        document.getElementById("dsLikes").textContent = fmtNum(vt.likes);
+        document.getElementById("dsRetweets").textContent = fmtNum(vt.retweets);
+        document.getElementById("dsEngRate").textContent = state.activeDetail.stats.avg_engagement_rate + "%";
+        renderPostsList(state.activeDetail.posts);
+      }
+      return;
+    }
+
+    const copyBtn = e.target.closest("[data-copy-text]");
+    if (copyBtn) {
+      copyText(copyBtn.dataset.copyText);
+      return;
+    }
+
+    const viewHist = e.target.closest("[data-view-history]");
+    if (viewHist) {
+      const item = state.historyItems.find((x) => String(x.id) === viewHist.dataset.viewHistory);
+      if (item) {
+        openDrawerBase(item.keyword, true);
+        renderAiPack(item.content, item.model_used);
+      }
+      return;
+    }
+
+    const delHist = e.target.closest("[data-delete-history]");
+    if (delHist) {
+      const id = delHist.dataset.deleteHistory;
+      await fetch(`/api/ai/history/${id}`, { method: "DELETE" });
+      showToast("Đã xóa mục lịch sử.");
+      loadHistory();
+    }
+  });
+}
+
+// --- Boot ---
+(async function boot() {
+  initEvents();
+  await fetchSettings();
+  checkForAppUpdate(false);
+  await Promise.all([loadLatestScan(), loadHistory()]);
+})();
