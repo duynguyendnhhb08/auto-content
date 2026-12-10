@@ -189,6 +189,68 @@ class DailyExplosionBrief(BaseModel):
     top_picks: List[DailyPickAI] = Field(description="Top 8 kèo content ĐA DẠNG CHỦ ĐỀ có khả năng nổ view cao nhất hôm nay, KHÔNG trùng lặp sự việc.")
 
 
+# --- TikTok Viral Today Forecast (Google Trends JP + Japanese Content Channels) ---
+
+class ChannelSignalItem(BaseModel):
+    id: str
+    channel_group: str  # google_trends | youtube_jp | hatena_jp | gigazine_jp
+    channel_name: str
+    category: str
+    title_jp: str
+    vi_title: str = ""
+    vi_description: str = ""
+    url: str
+    metric_label: str = ""
+    metric_value: int = 0
+    heat_score: float = 0.0
+    hours_ago: Optional[float] = None
+    published_at: str = ""
+    cross_channel_hits: int = 1
+    suggested_tiktok_angle: str = ""
+
+
+class ViewerTasteCluster(BaseModel):
+    category: str
+    signal_count: int
+    share_pct: float
+    avg_heat: float
+    top_keywords: List[str] = Field(default_factory=list)
+
+
+class ViralForecastScanResult(BaseModel):
+    scanned_at: str
+    sources_scanned: List[str] = Field(default_factory=list)
+    total_signals: int = 0
+    google_trends_count: int = 0
+    youtube_count: int = 0
+    hatena_count: int = 0
+    gigazine_count: int = 0
+    taste_clusters: List[ViewerTasteCluster] = Field(default_factory=list)
+    signals: List[ChannelSignalItem] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+
+class TikTokViralIdeaAI(BaseModel):
+    rank: int = Field(description="Thứ hạng ưu tiên (1..10).")
+    niche: str = Field(description="Nhóm chủ đề: Tin nóng Xã hội / Showbiz & Idol / Đời sống & Thời tiết / Kinh tế & Tiêu dùng / Chuyện lạ & Công nghệ / Tranh luận 2 phe / Văn hóa & Ẩm thực.")
+    idea_title_vi: str = Field(description="Tiêu đề ý tưởng content cực thu hút bằng tiếng Việt (an toàn chính sách TikTok).")
+    source_keyword_jp: str = Field(description="Từ khóa/tiêu đề gốc tiếng Nhật tương ứng để mở nhanh sang Gemini Studio viết bài.")
+    channels_backing: List[str] = Field(description="Các kênh Nhật Bản đang xác nhận độ nóng chủ đề này (vd: Google Trends JP, YouTube TBS, Hatena Xã hội, X Nhật).")
+    viral_score: int = Field(description="Điểm dự báo khả năng viral TikTok hôm nay (1..100).")
+    viewer_psychology: str = Field(description="1-2 câu giải thích trúng thị hiếu/tâm lý người xem hôm nay.")
+    tiktok_hook_3s_vi: str = Field(description="Câu Hook 3 giây đầu cực cuốn bằng tiếng Việt (100% an toàn chính sách TikTok).")
+    tiktok_hook_3s_jp: str = Field(description="Câu Hook 3 giây đầu tự nhiên bằng tiếng Nhật (100% an toàn chính sách TikTok).")
+    video_blueprint: str = Field(description="Dàn ý dựng video ngắn 30-50s cực gọn theo 3 nhịp (0-3s Hook / 3-30s Nội dung / 30-45s CTA kéo bình luận).")
+    best_format: str = Field(description="Định dạng video dễ lên xu hướng nhất (vd: Tin nhanh Green Screen, Kể chuyện + B-roll, So sánh Nhật-Việt, Tranh luận 2 phe).")
+
+
+class TikTokViralForecast(BaseModel):
+    forecast_headline: str = Field(description="Tiêu đề tổng quan bức tranh thị hiếu người xem & cơ hội viral TikTok hôm nay.")
+    taste_summary_today: str = Field(description="3-4 câu đánh giá sâu thị hiếu người xem Nhật Bản hôm nay dựa trên Google Trends JP và các kênh nội dung Nhật.")
+    hot_viewer_moods: List[str] = Field(description="4-5 cụm từ khóa tóm tắt tâm lý/thị hiếu đang chiếm sóng người xem hôm nay.")
+    viral_ideas: List[TikTokViralIdeaAI] = Field(description="Đúng 10 gợi ý content ĐA DẠNG dễ viral nhất trên TikTok hôm nay, 100% an toàn chính sách cộng đồng TikTok.")
+
+
 class GenerateContentRequest(BaseModel):
     keyword: str
     search_query: str = ""

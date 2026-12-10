@@ -1,5 +1,8 @@
 const state = {
   scanData: null,
+  forecastData: null,
+  forecastAiIdeas: [],
+  forecastChannelFilter: "ALL",
   settings: null,
   chart: null,
   activeTrend: null,
@@ -636,6 +639,225 @@ async function runGeminiDailyPicks() {
     btn.classList.remove("loading");
     btn.disabled = false;
     txt.textContent = "🧠 Gemini AI Chốt Top 8 Kèo Đa Dạng";
+  }
+}
+
+// --- TikTok Viral Today Forecast (Google Trends JP + Japanese Channels) ---
+async function runViralForecastScan() {
+  const btn = document.getElementById("scanForecastBtn");
+  const txt = document.getElementById("forecastScanBtnText");
+  const warnBox = document.getElementById("forecastWarning");
+  warnBox.classList.add("hidden");
+
+  btn.classList.add("loading");
+  btn.disabled = true;
+  txt.textContent = "Đang quét GG Trends + 9 kênh Nhật...";
+
+  try {
+    const res = await apiFetch("/api/viral-forecast/scan", { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    state.forecastData = await res.json();
+    renderViralForecast();
+    showToast(
+      `Đã quét ${state.forecastData.total_signals} tín hiệu từ ${(state.forecastData.sources_scanned || []).length} kênh Nhật Bản (GG Trends + YouTube + Hatena + GIGAZINE)!`
+    );
+  } catch (err) {
+    warnBox.textContent = "⚠ Lỗi quét kênh Nhật Bản: " + err.message;
+    warnBox.classList.remove("hidden");
+  } finally {
+    btn.classList.remove("loading");
+    btn.disabled = false;
+    txt.textContent = "🔍 Quét GG Trends & Kênh Nhật";
+  }
+}
+
+function renderViralForecast() {
+  const d = state.forecastData;
+  if (!d) return;
+
+  const countBadge = document.getElementById("tabForecastCount");
+  if (countBadge) countBadge.textContent = d.total_signals || 0;
+
+  const warnBox = document.getElementById("forecastWarning");
+  if (d.warnings && d.warnings.length > 0) {
+    warnBox.textContent = "⚠ " + d.warnings.join(" | ");
+    warnBox.classList.remove("hidden");
+  } else {
+    warnBox.classList.add("hidden");
+  }
+
+  // Render Viewer Taste Clusters
+  const clusters = d.taste_clusters || [];
+  const tasteWrap = document.getElementById("tasteClustersWrap");
+  const tasteGrid = document.getElementById("tasteClustersGrid");
+  const metaEl = document.getElementById("forecastSourcesMeta");
+  if (clusters.length > 0) {
+    tasteWrap.classList.remove("hidden");
+    metaEl.textContent = `Đã quét ${(d.sources_scanned || []).length} kênh lúc ${formatTime(d.scanned_at)}: GG Trends (${d.google_trends_count}) • YouTube JP (${d.youtube_count}) • Hatena (${d.hatena_count}) • GIGAZINE (${d.gigazine_count})`;
+    tasteGrid.innerHTML = clusters
+      .map(
+        (c) => `
+      <div class="taste-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <strong style="font-size:0.86rem; color:#fff;">${escapeHtml(c.category)}</strong>
+          <span class="pill pill-ok" style="font-size:0.72rem;">${c.share_pct}%</span>
+        </div>
+        <div class="taste-bar"><div class="taste-bar-fill" style="width:${Math.min(100, Math.max(8, c.share_pct * 2.2))}%"></div></div>
+        <div class="muted small">${c.signal_count} tín hiệu • Độ nóng TB: ${c.avg_heat}/100</div>
+        <div class="small" style="color:#cbd5e1; font-size:0.75rem;">${escapeHtml((c.top_keywords || []).slice(0, 2).join(" • "))}</div>
+      </div>
+    `
+      )
+      .join("");
+  }
+
+  // Render Channel Signals with filter
+  const allSigs = d.signals || [];
+  const filtered = allSigs.filter(
+    (s) => state.forecastChannelFilter === "ALL" || s.channel_group === state.forecastChannelFilter
+  );
+  const infoEl = document.getElementById("forecastSignalsCountInfo");
+  if (infoEl) infoEl.textContent = `Hiển thị ${filtered.length} / ${allSigs.length} tín hiệu đa kênh Nhật`;
+
+  const grid = document.getElementById("forecastSignalsGrid");
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="viral-card muted">Không có tín hiệu nào trong kênh đang chọn. Hãy bấm <strong>🌐 Tất cả kênh</strong>.</div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered
+    .map(
+      (s, idx) => `
+    <article class="pick-card">
+      <div class="pick-head">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span class="rank-badge ${idx < 3 ? "rank-" + (idx + 1) : ""}">#${idx + 1}</span>
+          <span class="ch-badge ch-${escapeHtml(s.channel_group)}">${escapeHtml(s.channel_name)}</span>
+          <span class="pill pill-cyan">${escapeHtml(s.category)}</span>
+          ${s.cross_channel_hits >= 2 ? `<span class="pill pill-rose">🔥 ${s.cross_channel_hits} kênh cùng đẩy</span>` : ""}
+          ${s.hours_ago != null ? `<span class="pill pill-muted">⏱ ${s.hours_ago}h trước</span>` : ""}
+        </div>
+        <span class="pick-score">Độ nóng: ${s.heat_score}/100</span>
+      </div>
+
+      <h3 style="font-size:0.98rem; line-height:1.4; color:#fff;">${escapeHtml(s.vi_title || s.title_jp)}</h3>
+      <div class="jp-orig-line" style="margin-top:0;">🇯🇵 ${escapeHtml(s.title_jp)}</div>
+
+      ${s.vi_description ? `<div class="vi-desc-box shock-highlight" style="margin-top:0; max-width:none;">${escapeHtml(s.vi_description)}</div>` : ""}
+
+      <div class="why-box">
+        <strong>📊 Tín hiệu thực tế:</strong> ${escapeHtml(s.metric_label)}<br/>
+        <span style="color:#fde68a;"><strong>💡 Gợi ý TikTok:</strong> ${escapeHtml(s.suggested_tiktok_angle)}</span>
+      </div>
+
+      <div class="viral-card-footer" style="margin-top:auto; padding-top:4px;">
+        <a class="btn btn-secondary btn-sm" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">Mở nguồn ↗</a>
+        <button class="btn btn-primary btn-sm" data-forecast-signal-studio="${escapeHtml(s.id)}">⚡ Viết Kịch Bản An Toàn TikTok</button>
+      </div>
+    </article>
+  `
+    )
+    .join("");
+}
+
+async function runGeminiViralForecast() {
+  const btn = document.getElementById("runForecastAiBtn");
+  const txt = document.getElementById("forecastAiBtnText");
+  const errBox = document.getElementById("forecastAiError");
+  const box = document.getElementById("forecastAiBox");
+  errBox.classList.add("hidden");
+
+  btn.classList.add("loading");
+  btn.disabled = true;
+  txt.textContent = "Gemini đang phân tích thị hiếu & 10 kênh Nhật...";
+
+  try {
+    if (!state.forecastData) {
+      await runViralForecastScan();
+    }
+
+    const res = await apiFetch("/api/viral-forecast/ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        forecast_scan: state.forecastData || null,
+        main_scan: state.scanData || null,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Không thể gọi Gemini dự báo viral TikTok.");
+
+    if (data.forecast_scan && !state.forecastData) {
+      state.forecastData = data.forecast_scan;
+      renderViralForecast();
+    }
+
+    const f = data.forecast || {};
+    state.forecastAiIdeas = f.viral_ideas || [];
+
+    box.innerHTML = `
+      <div class="ai-block-head" style="margin-bottom:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3>🚀 ${escapeHtml(f.forecast_headline || "Dự Báo 10 Content Dễ Viral Nhất Trên TikTok Hôm Nay")}</h3>
+          <span class="pill pill-ok">🛡 100% An Toàn Chính Sách TikTok</span>
+        </div>
+        <span class="pill pill-ok">${escapeHtml(data.model_used || "")}</span>
+      </div>
+
+      <p class="small" style="color:#dbeafe; margin-bottom:10px; line-height:1.6;">
+        <strong>📊 Đánh giá thị hiếu người xem hôm nay:</strong> ${escapeHtml(f.taste_summary_today || "")}
+      </p>
+
+      ${
+        (f.hot_viewer_moods || []).length
+          ? `<div class="mood-pills">${f.hot_viewer_moods.map((m) => `<span class="mood-pill">🔥 ${escapeHtml(m)}</span>`).join("")}</div>`
+          : ""
+      }
+
+      ${state.forecastAiIdeas
+        .map(
+          (idea, idx) => `
+        <div class="daily-ai-pick">
+          <div class="pick-head" style="margin-bottom:6px;">
+            <strong style="font-size:0.97rem; color:#fff;">#${idea.rank}. ${escapeHtml(idea.idea_title_vi)}</strong>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <span class="pill pill-ok">${escapeHtml(idea.niche)}</span>
+              <span class="pill pill-rose">Viral Score: ${idea.viral_score}/100</span>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:7px;">
+            ${(idea.channels_backing || []).map((ch) => `<span class="pill pill-cyan">📡 ${escapeHtml(ch)}</span>`).join("")}
+            <span class="pill pill-muted">🎬 ${escapeHtml(idea.best_format)}</span>
+          </div>
+
+          <p class="small" style="color:#cbd5e1; margin-bottom:6px;"><strong>🧠 Trúng thị hiếu hôm nay:</strong> ${escapeHtml(idea.viewer_psychology)}</p>
+          <p class="small" style="color:#fde68a; margin-bottom:4px;"><strong>🔥 Hook 3s (Tiếng Việt — An toàn TikTok):</strong> "${escapeHtml(idea.tiktok_hook_3s_vi)}"</p>
+          <p class="small" style="color:#a7f3d0; margin-bottom:4px;"><strong>🇯🇵 Hook 3s (Tiếng Nhật — An toàn TikTok):</strong> 「${escapeHtml(idea.tiktok_hook_3s_jp)}」</p>
+
+          <div class="blueprint-box">
+            <strong>📋 Dàn ý dựng clip 30–50s:</strong> ${escapeHtml(idea.video_blueprint)}
+          </div>
+
+          <div style="display:flex; justify-content:flex-end; align-items:center; margin-top:9px; flex-wrap:wrap; gap:8px;">
+            <button class="btn btn-ghost-sm" data-copy-text="${escapeHtml(idea.tiktok_hook_3s_vi)}">Copy Hook VI</button>
+            <button class="btn btn-ghost-sm" data-copy-text="${escapeHtml(idea.tiktok_hook_3s_jp)}">Copy Hook JP</button>
+            <button class="btn btn-primary btn-sm" data-forecast-ai-studio="${idx}">⚡ Viết Kịch Bản ~550 Chữ JP/VI</button>
+          </div>
+        </div>
+      `
+        )
+        .join("")}
+    `;
+    box.classList.remove("hidden");
+    showToast(`Gemini đã phân tích thị hiếu & gợi ý xong ${state.forecastAiIdeas.length} content dễ viral TikTok hôm nay!`);
+  } catch (err) {
+    errBox.textContent = "⚠ " + err.message;
+    errBox.classList.remove("hidden");
+  } finally {
+    btn.classList.remove("loading");
+    btn.disabled = false;
+    txt.textContent = "🧠 Gemini Gợi Ý 10 Content Viral";
   }
 }
 
@@ -1294,6 +1516,8 @@ function initEvents() {
   document.getElementById("applyUpdateBtn").addEventListener("click", triggerAutoUpdate);
   document.getElementById("startUpdateModalBtn").addEventListener("click", triggerAutoUpdate);
   document.getElementById("runDailyAiBtn").addEventListener("click", runGeminiDailyPicks);
+  document.getElementById("scanForecastBtn")?.addEventListener("click", runViralForecastScan);
+  document.getElementById("runForecastAiBtn")?.addEventListener("click", runGeminiViralForecast);
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
     window.location.href = "/api/export/csv";
   });
@@ -1342,6 +1566,18 @@ function initEvents() {
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      if (btn.dataset.tab === "viral-forecast" && !state.forecastData) {
+        runViralForecastScan();
+      }
+    });
+  });
+
+  document.querySelectorAll("#forecastChannelFilter .filter-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#forecastChannelFilter .filter-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.forecastChannelFilter = btn.dataset.channel || "ALL";
+      renderViralForecast();
     });
   });
 
@@ -1579,6 +1815,59 @@ function initEvents() {
         document.getElementById("dsLikes").textContent = "—";
         document.getElementById("dsRetweets").textContent = "—";
         document.getElementById("dsEngRate").textContent = item.competition_level || "—";
+      }
+      return;
+    }
+
+    const forecastSigBtn = e.target.closest("[data-forecast-signal-studio]");
+    if (forecastSigBtn && state.forecastData) {
+      const sig = (state.forecastData.signals || []).find((x) => x.id === forecastSigBtn.dataset.forecastSignalStudio);
+      if (sig) {
+        openDrawerBase(sig.title_jp, true, {
+          keyword: sig.title_jp,
+          search_query: sig.title_jp.slice(0, 26),
+          vi_title: sig.vi_title || sig.title_jp,
+          vi_description: sig.vi_description || "",
+          genre: `${sig.channel_name} • ${sig.category}`,
+          tweet_volume: 0,
+          estimated_views: sig.metric_value || 0,
+          total_comments: 0,
+          top_tweet_url: sig.url,
+          x_search_url: sig.url,
+        });
+        document.getElementById("customAngleInput").value = sig.suggested_tiktok_angle || "";
+        document.getElementById("dsViews").textContent = fmtNum(sig.metric_value || 0);
+        document.getElementById("dsComments").textContent = sig.cross_channel_hits + " kênh";
+        document.getElementById("dsLikes").textContent = "—";
+        document.getElementById("dsRetweets").textContent = "—";
+        document.getElementById("dsEngRate").textContent = sig.heat_score + "đ";
+      }
+      return;
+    }
+
+    const forecastAiBtn = e.target.closest("[data-forecast-ai-studio]");
+    if (forecastAiBtn) {
+      const idx = Number(forecastAiBtn.dataset.forecastAiStudio);
+      const idea = (state.forecastAiIdeas || [])[idx];
+      if (idea) {
+        const kw = idea.source_keyword_jp || idea.idea_title_vi;
+        openDrawerBase(kw, true, {
+          keyword: kw,
+          search_query: kw.slice(0, 26),
+          vi_title: idea.idea_title_vi,
+          vi_description: `[Thị hiếu hôm nay] ${idea.viewer_psychology}\n[Hook VI] ${idea.tiktok_hook_3s_vi}\n[Dàn ý 30-50s] ${idea.video_blueprint}`,
+          genre: idea.niche || "Dự Báo Viral TikTok",
+          tweet_volume: 0,
+          estimated_views: 0,
+          total_comments: 0,
+          x_search_url: `https://x.com/search?q=${encodeURIComponent(kw.slice(0, 32))}&f=top`,
+        });
+        document.getElementById("customAngleInput").value = idea.best_format || "";
+        document.getElementById("dsViews").textContent = idea.viral_score + "/100";
+        document.getElementById("dsComments").textContent = "Top #" + idea.rank;
+        document.getElementById("dsLikes").textContent = "—";
+        document.getElementById("dsRetweets").textContent = "—";
+        document.getElementById("dsEngRate").textContent = (idea.channels_backing || []).length + " kênh";
       }
       return;
     }

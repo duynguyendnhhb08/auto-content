@@ -33,12 +33,18 @@ from app.models import (
     PublicSettings,
     ScanResult,
     TrendDetailResponse,
+    ViralForecastScanResult,
 )
 from app.services.cross_matcher import build_today_explosion_picks
-from app.services.gemini_studio import generate_daily_explosion_brief, generate_shock_content
+from app.services.gemini_studio import (
+    generate_daily_explosion_brief,
+    generate_shock_content,
+    generate_tiktok_viral_forecast,
+)
 from app.services.japan_trends import scan_x_japan
 from app.services.tiktok_scanner import fetch_tiktok_japan_videos
 from app.services.updater import apply_update, check_for_updates, get_update_status
+from app.services.viral_forecast import scan_viral_forecast_channels
 from app.services.x_providers import get_trend_posts_and_comments
 from app.version import APP_VERSION
 
@@ -230,6 +236,61 @@ async def api_ai_daily_picks(
         "model_used": model_used,
         "scanned_at": latest.get("scanned_at", ""),
         "brief": brief.model_dump(),
+    }
+
+
+_LAST_VIRAL_FORECAST_SCAN: Optional[dict] = None
+
+
+@app.get("/api/viral-forecast/latest")
+async def api_viral_forecast_latest() -> dict:
+    if not _LAST_VIRAL_FORECAST_SCAN:
+        return {"has_data": False, "data": None}
+    return {"has_data": True, "data": _LAST_VIRAL_FORECAST_SCAN}
+
+
+@app.post("/api/viral-forecast/scan", response_model=ViralForecastScanResult)
+async def api_viral_forecast_scan() -> ViralForecastScanResult:
+    global _LAST_VIRAL_FORECAST_SCAN
+    result = await scan_viral_forecast_channels()
+    _LAST_VIRAL_FORECAST_SCAN = result.model_dump()
+    return result
+
+
+@app.post("/api/viral-forecast/ai")
+async def api_viral_forecast_ai(
+    request: Request,
+    payload: Optional[Dict[str, Any]] = Body(default=None),
+) -> dict:
+    global _LAST_VIRAL_FORECAST_SCAN
+    settings = load_settings(request.headers)
+    body = payload if isinstance(payload, dict) else {}
+
+    forecast_scan = body.get("forecast_scan")
+    if not isinstance(forecast_scan, dict) or not forecast_scan.get("signals"):
+        if _LAST_VIRAL_FORECAST_SCAN:
+            forecast_scan = _LAST_VIRAL_FORECAST_SCAN
+        else:
+            scanned = await scan_viral_forecast_channels()
+            forecast_scan = scanned.model_dump()
+            _LAST_VIRAL_FORECAST_SCAN = forecast_scan
+
+    main_scan = body.get("main_scan")
+    if not isinstance(main_scan, dict) or not main_scan.get("trends"):
+        main_scan = get_latest_scan()
+
+    try:
+        forecast, model_used = await generate_tiktok_viral_forecast(forecast_scan, main_scan, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi gọi Gemini API: {exc}")
+
+    return {
+        "model_used": model_used,
+        "scanned_at": forecast_scan.get("scanned_at", ""),
+        "forecast_scan": forecast_scan,
+        "forecast": forecast.model_dump(),
     }
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import List, Tuple
 
-from app.models import ContentSuggestionPack, DailyExplosionBrief
+from app.models import ContentSuggestionPack, DailyExplosionBrief, TikTokViralForecast
 
 # Ordered longest-first to avoid partial overlaps.
 # Every pair maps a TikTok Community Guidelines risk term (violence, self-harm,
@@ -266,3 +266,21 @@ def sanitize_daily_brief(brief: DailyExplosionBrief) -> DailyExplosionBrief:
         if pick.content_angle:
             pick.content_angle = _apply_vi_rules(pick.content_angle, log)
     return brief
+
+
+def sanitize_tiktok_forecast(forecast: TikTokViralForecast) -> TikTokViralForecast:
+    """
+    Ensures every suggested TikTok viral idea (both VI & JP hooks, titles, blueprints)
+    complies with TikTok Community Guidelines.
+    """
+    log: List[str] = []
+    forecast.forecast_headline = _apply_vi_rules(forecast.forecast_headline, log)
+    forecast.taste_summary_today = _apply_vi_rules(forecast.taste_summary_today, log)
+    forecast.hot_viewer_moods = [_apply_vi_rules(m, log) for m in (forecast.hot_viewer_moods or [])]
+    for idea in forecast.viral_ideas or []:
+        idea.idea_title_vi = _apply_vi_rules(idea.idea_title_vi, log)
+        idea.viewer_psychology = _apply_vi_rules(idea.viewer_psychology, log)
+        idea.tiktok_hook_3s_vi = _apply_vi_rules(idea.tiktok_hook_3s_vi, log)
+        idea.tiktok_hook_3s_jp = _apply_jp_rules(idea.tiktok_hook_3s_jp, log)
+        idea.video_blueprint = _apply_vi_rules(idea.video_blueprint, log)
+    return forecast

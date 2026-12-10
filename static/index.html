@@ -97,6 +97,7 @@
     <!-- View Tabs -->
     <nav class="tabs-bar">
       <button class="tab-btn active" data-tab="today">🎯 Nổ View Nhất Hôm Nay (<span id="tabTodayCount">0</span>)</button>
+      <button class="tab-btn" data-tab="viral-forecast">🚀 Dự Báo Viral TikTok Hôm Nay (<span id="tabForecastCount">0</span>)</button>
       <button class="tab-btn" data-tab="trends">🔥 X Nhật — Tin Sốc & Trend (<span id="tabTrendsCount">0</span>)</button>
       <button class="tab-btn" data-tab="tiktok">🎵 TikTok Nhật Bản Realtime (<span id="tabTiktokCount">0</span>)</button>
       <button class="tab-btn" data-tab="viral">💥 Bài X Tin Sốc Viral (<span id="tabViralCount">0</span>)</button>
@@ -143,6 +144,64 @@
       </div>
 
       <div id="todayPicksGrid" class="picks-grid"></div>
+    </section>
+
+    <!-- TAB 0.5: TikTok Viral Today Forecast (Google Trends JP + Japanese Content Channels) -->
+    <section id="tab-viral-forecast" class="tab-panel">
+      <div class="today-hero forecast-hero">
+        <div class="today-hero-left">
+          <div class="badge-live" style="display:inline-block; margin-bottom:8px; background:rgba(16,185,129,0.18); color:#6ee7b7; border-color:rgba(16,185,129,0.45);">🚀 ĐA KÊNH NHẬT BẢN • GOOGLE TRENDS × YOUTUBE × HATENA × GIGAZINE</div>
+          <h2>🚀 Dự Báo Content Sẽ Viral Trên TikTok Hôm Nay</h2>
+          <p class="muted">
+            Đánh giá <strong>thị hiếu người xem Nhật Bản hôm nay</strong> bằng cách quét đồng thời <strong>Google Trends JP</strong> (từ khóa tăng tìm kiếm đột biến), <strong>4 kênh YouTube Nhật</strong> (ANN, TBS, NTV, TV Tokyo Biz), <strong>4 chuyên mục Hatena HotEntry</strong> (Xã hội, Giải trí, Đời sống, Chuyện lạ) &amp; <strong>GIGAZINE</strong>, kết hợp <strong>X × TikTok 24h</strong> để chốt ra <strong>10 gợi ý content dễ viral nhất (an toàn chính sách TikTok 100%)</strong>.
+          </p>
+        </div>
+        <div class="today-hero-actions" style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button id="scanForecastBtn" class="btn btn-secondary">
+            <span class="btn-spinner" id="forecastScanSpinner"></span>
+            <span id="forecastScanBtnText">🔍 Quét GG Trends &amp; Kênh Nhật</span>
+          </button>
+          <button id="runForecastAiBtn" class="btn btn-primary">
+            <span class="btn-spinner" id="forecastAiSpinner"></span>
+            <span id="forecastAiBtnText">🧠 Gemini Gợi Ý 10 Content Viral</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="forecastWarning" class="banner banner-warn hidden"></div>
+      <div id="forecastAiError" class="banner banner-error hidden"></div>
+
+      <!-- Viewer Taste Map -->
+      <div id="tasteClustersWrap" class="taste-map-card hidden">
+        <div class="card-header" style="margin-bottom:10px;">
+          <div>
+            <h3>📊 Bản Đồ Thị Hiếu Người Xem Nhật Hôm Nay</h3>
+            <p class="muted small" id="forecastSourcesMeta">Đang tổng hợp từ các kênh nội dung Nhật Bản...</p>
+          </div>
+        </div>
+        <div id="tasteClustersGrid" class="taste-grid"></div>
+      </div>
+
+      <!-- Gemini AI 10 Viral TikTok Content Suggestions -->
+      <div id="forecastAiBox" class="daily-ai-box hidden"></div>
+
+      <!-- Filter Bar for Raw Japanese Channel Signals -->
+      <div class="today-filter-bar">
+        <div class="today-filter-pills" id="forecastChannelFilter">
+          <button type="button" class="filter-pill active" data-channel="ALL">🌐 Tất cả kênh</button>
+          <button type="button" class="filter-pill" data-channel="google_trends">🔍 Google Trends JP</button>
+          <button type="button" class="filter-pill" data-channel="youtube_jp">📺 YouTube Nhật</button>
+          <button type="button" class="filter-pill" data-channel="hatena_jp">🔥 Hatena Thị Hiếu</button>
+          <button type="button" class="filter-pill" data-channel="gigazine_jp">⚡ GIGAZINE JP</button>
+        </div>
+        <span class="muted small" id="forecastSignalsCountInfo">Chưa quét dữ liệu</span>
+      </div>
+
+      <div id="forecastSignalsGrid" class="picks-grid">
+        <div class="viral-card muted">
+          Bấm <strong>🔍 Quét GG Trends &amp; Kênh Nhật</strong> hoặc <strong>🧠 Gemini Gợi Ý 10 Content Viral</strong> để hệ thống quét toàn bộ thị hiếu hôm nay tại Nhật Bản!
+        </div>
+      </div>
     </section>
 
     <!-- TAB 1: Trends Leaderboard + Chart -->

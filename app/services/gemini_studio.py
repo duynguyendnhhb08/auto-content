@@ -11,8 +11,13 @@ from app.models import (
     ContentSuggestionPack,
     DailyExplosionBrief,
     GenerateContentRequest,
+    TikTokViralForecast,
 )
-from app.services.tiktok_safety import sanitize_daily_brief, sanitize_tiktok_pack
+from app.services.tiktok_safety import (
+    sanitize_daily_brief,
+    sanitize_tiktok_forecast,
+    sanitize_tiktok_pack,
+)
 
 TONE_INSTRUCTIONS: Dict[str, str] = {
     "news_controversy": (
@@ -361,3 +366,86 @@ Hãy chọn **ĐÚNG 8 KÈO ĐA DẠNG CHỦ ĐỀ** dễ NỔ VIEW NHẤT HÔM 
     )
     brief = sanitize_daily_brief(brief)
     return brief, model_used
+
+
+VIRAL_FORECAST_SYSTEM = """Bạn là Chiến lược gia Nội dung TikTok & Nghiên cứu Thị Hiếu Khán Giả Nhật Bản.
+Đọc dữ liệu THỜI GIAN THỰC từ Google Trends Nhật Bản, các kênh YouTube Nhật (ANN, TBS, NTV, TV Tokyo Biz), Hatena HotEntry, GIGAZINE và X/TikTok 24h để:
+1. Đánh giá thị hiếu người xem hôm nay (`taste_summary_today`: 2-3 câu ngắn sắc bén; `hot_viewer_moods`: 4 cụm từ ngắn).
+2. Gợi ý ĐÚNG 10 ý tưởng content ĐA DẠNG dễ viral nhất trên TikTok hôm nay (KHÔNG lặp chủ đề, trải đều ít nhất 5 nhóm: Tin nóng xã hội, Showbiz/Idol, Đời sống/Thời tiết/Ẩm thực, Kinh tế/Tiêu dùng, Chuyện lạ/Công nghệ, Tranh luận 2 phe).
+3. VIẾT CỰC GỌN, SẮC BÉN: mỗi trường `viewer_psychology` 1 câu ngắn, `video_blueprint` gọn trong 1 dòng 3 nhịp (`0-3s: ... | 3-30s: ... | 30-45s: ...`), `tiktok_hook_3s_vi` & `tiktok_hook_3s_jp` ngắn gọn đi thẳng vào điểm sốc/tò mò.
+4. AN TOÀN CHÍNH SÁCH TIKTOK 100%: Thay mọi từ bạo lực/vũ khí/tự sát/tình dục/chất cấm/thù ghét bằng từ đồng nghĩa an toàn (`婉曲表現`).
+
+Trả về đúng JSON schema."""
+
+
+async def generate_tiktok_viral_forecast(
+    forecast_scan: dict,
+    main_scan: dict | None,
+    settings: AppSettings,
+) -> tuple[TikTokViralForecast, str]:
+    if not settings.gemini_api_key:
+        raise ValueError(
+            "Chưa cấu hình GEMINI_API_KEY. Hãy bấm '⚙ Cài đặt API' để nhập Google Gemini API Key."
+        )
+
+    preferred = (
+        settings.gemini_model
+        if settings.gemini_model in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+        else "gemini-3.1-flash-lite"
+    )
+
+    signals = forecast_scan.get("signals") or []
+    gg_lines = [
+        f"- [GG | {s.get('metric_label', '')}] {str(s.get('title_jp', ''))[:40]} => {str(s.get('vi_title', ''))[:65]}"
+        for s in signals if s.get("channel_group") == "google_trends"
+    ][:8]
+    yt_lines = [
+        f"- [{s.get('channel_name', '')} | {s.get('metric_label', '')}] {str(s.get('vi_title', ''))[:68]}"
+        for s in signals if s.get("channel_group") == "youtube_jp"
+    ][:8]
+    hatena_lines = [
+        f"- [{s.get('channel_name', '')}] {str(s.get('vi_title', ''))[:68]}"
+        for s in signals if s.get("channel_group") in ("hatena_jp", "gigazine_jp")
+    ][:10]
+
+    x_lines = []
+    if isinstance(main_scan, dict):
+        for t in (main_scan.get("trends") or [])[:6]:
+            x_lines.append(f"- [X JP] {str(t.get('keyword', ''))[:30]} => {str(t.get('vi_title', ''))[:60]}")
+        for v in (main_scan.get("tiktok_videos") or [])[:4]:
+            x_lines.append(f"- [TikTok JP] {str(v.get('vi_title', ''))[:60]}")
+
+    clusters_lines = [
+        f"{c.get('category')} ({c.get('share_pct')}%)"
+        for c in (forecast_scan.get("taste_clusters") or [])[:6]
+    ]
+
+    prompt = f"""Đánh giá thị hiếu hôm nay ({forecast_scan.get('scanned_at', '')}) và xuất ĐÚNG 10 gợi ý content ĐA DẠNG dễ viral TikTok hôm nay (ngắn gọn, súc tích, 100% an toàn chính sách TikTok):
+
+Thị hiếu đa kênh: {', '.join(clusters_lines)}
+
+[Google Trends JP]:
+{chr(10).join(gg_lines) if gg_lines else '(Trống)'}
+
+[YouTube Nhật]:
+{chr(10).join(yt_lines) if yt_lines else '(Trống)'}
+
+[Hatena + GIGAZINE Nhật]:
+{chr(10).join(hatena_lines) if hatena_lines else '(Trống)'}
+
+[X + TikTok 24h]:
+{chr(10).join(x_lines) if x_lines else '(Không có thêm)'}
+"""
+
+    forecast, model_used = await _call_with_fallback_async(
+        settings.gemini_api_key,
+        preferred,
+        VIRAL_FORECAST_SYSTEM,
+        prompt,
+        TikTokViralForecast.model_json_schema(),
+        TikTokViralForecast.model_validate_json,
+        max_tokens=3000,
+        per_model_timeout=28.0,
+    )
+    forecast = sanitize_tiktok_forecast(forecast)
+    return forecast, model_used
