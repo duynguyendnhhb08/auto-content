@@ -172,7 +172,7 @@ async def api_run_scan(request: Request, enrich_top: int = Query(default=8, ge=3
     tiktok_videos, tt_warnings = tt_res
     warnings = x_warnings + tt_warnings
 
-    today_picks = build_today_explosion_picks(trends, tiktok_videos, top_n=8)
+    today_picks = build_today_explosion_picks(trends, tiktok_videos, top_n=18)
 
     now_iso = datetime.now(timezone.utc).isoformat()
     provider_label = (

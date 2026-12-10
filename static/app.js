@@ -6,6 +6,9 @@ const state = {
   activeDetail: null,
   selectedTone: "news_controversy",
   shockFilterMode: "shock_only", // shock_only | all
+  todaySignalFilter: "ALL",
+  todayCategoryFilter: "ALL",
+  dailyAiPicks: [],
   historyItems: [],
 };
 
@@ -295,7 +298,8 @@ async function loadLatestScan() {
     json.data &&
     json.data.window_hours === 24 &&
     Array.isArray(json.data.tiktok_videos) &&
-    Array.isArray(json.data.today_picks);
+    Array.isArray(json.data.today_picks) &&
+    (json.data.today_picks.length === 0 || Boolean(json.data.today_picks[0].category));
 
   if (has24hSchema) {
     state.scanData = json.data;
@@ -414,6 +418,25 @@ function renderDashboard() {
   });
   if (genres.includes(prevGenre)) genreSelect.value = prevGenre;
 
+  // Populate Today Picks diverse category filter
+  const catSelect = document.getElementById("todayCategoryFilter");
+  if (catSelect) {
+    const prevCat = catSelect.value;
+    const cats = Array.from(new Set(picks.map((p) => p.category || "Tin Sốc Xã Hội"))).sort();
+    catSelect.innerHTML = `<option value="ALL">Tất cả lĩnh vực (${picks.length})</option>`;
+    cats.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c;
+      opt.textContent = c;
+      catSelect.appendChild(opt);
+    });
+    if (cats.includes(prevCat)) {
+      catSelect.value = prevCat;
+    } else {
+      state.todayCategoryFilter = "ALL";
+    }
+  }
+
   const chartPool =
     state.shockFilterMode === "shock_only"
       ? d.trends.filter((t) => t.is_shock_news).slice(0, 10)
@@ -427,9 +450,26 @@ function renderDashboard() {
 
 function renderTodayPicks() {
   const grid = document.getElementById("todayPicksGrid");
-  const picks = state.scanData?.today_picks || [];
-  if (!picks.length) {
+  const allPicks = state.scanData?.today_picks || [];
+  const countInfo = document.getElementById("todayPicksCountInfo");
+
+  const picks = allPicks.filter((p) => {
+    if (state.todaySignalFilter !== "ALL" && p.signal_type !== state.todaySignalFilter) return false;
+    if (state.todayCategoryFilter !== "ALL" && (p.category || "Tin Sốc Xã Hội") !== state.todayCategoryFilter) return false;
+    return true;
+  });
+
+  if (countInfo) {
+    countInfo.textContent = `Hiển thị ${picks.length} / ${allPicks.length} gợi ý đa dạng`;
+  }
+
+  if (!allPicks.length) {
     grid.innerHTML = `<div class="viral-card muted">Chưa có kèo đối chiếu nào. Hãy bấm <strong>⚡ Quét X + TikTok</strong> ở góc trên phải!</div>`;
+    return;
+  }
+
+  if (!picks.length) {
+    grid.innerHTML = `<div class="viral-card muted">Không có gợi ý nào khớp bộ lọc đang chọn. Hãy bấm <strong>🌐 Tất cả</strong> để xem toàn bộ ${allPicks.length} gợi ý hôm nay.</div>`;
     return;
   }
 
@@ -438,9 +478,10 @@ function renderTodayPicks() {
       (p) => `
     <article class="pick-card">
       <div class="pick-head">
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
           <span class="rank-badge ${p.rank <= 3 ? "rank-" + p.rank : ""}">#${p.rank}</span>
           <span class="signal-badge sig-${escapeHtml(p.signal_type)}">${escapeHtml(p.signal_label)}</span>
+          ${p.category ? `<span class="pill pill-cyan">${escapeHtml(p.category)}</span>` : ""}
           ${p.hours_ago != null ? `<span class="pill pill-muted">⏱ ${p.hours_ago}h trước</span>` : `<span class="pill pill-muted">⏱ 24h</span>`}
         </div>
         <span class="pick-score">Nổ View: ${p.explosion_score}/100</span>
@@ -453,7 +494,7 @@ function renderTodayPicks() {
       <div class="pick-compare-strip">
         <div class="compare-box">
           <span class="muted">𝕏 Tín hiệu trên X Nhật</span>
-          <strong>${p.x_views ? fmtNum(p.x_views) + " views • " + fmtNum(p.x_comments) + " cmt" : "Chưa nổi bật trên X"}</strong>
+          <strong>${p.x_views ? fmtNum(p.x_views) + " views • " + fmtNum(p.x_comments) + " cmt" : p.x_keyword ? "Top Trend X 24h" : "Chưa nổi bật trên X"}</strong>
         </div>
         <div class="compare-box">
           <span class="muted">🎵 Tín hiệu trên TikTok Nhật</span>
@@ -463,6 +504,7 @@ function renderTodayPicks() {
 
       <div class="why-box">
         <strong>🎯 Vì sao dễ nổ view hôm nay:</strong> ${escapeHtml(p.why_explode_today)}<br/>
+        ${p.content_angle ? `<span style="color:#fde68a;"><strong>💡 Góc khai thác:</strong> ${escapeHtml(p.content_angle)}</span><br/>` : ""}
         <span class="muted" style="color:#a7f3d0;"><strong>Định dạng đề xuất:</strong> ${escapeHtml(p.suggested_format)}</span>
       </div>
 
@@ -471,7 +513,7 @@ function renderTodayPicks() {
           ${p.x_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(p.x_url)}" target="_blank" rel="noopener">Mở X ↗</a>` : ""}
           ${p.tiktok_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(p.tiktok_url)}" target="_blank" rel="noopener">Mở TikTok ↗</a>` : ""}
         </div>
-        <button class="btn btn-primary btn-sm" data-pick-studio="${p.rank}">⚡ Tạo Kịch Bản Nổ View</button>
+        <button class="btn btn-primary btn-sm" data-pick-studio="${p.rank}">⚡ Viết Kịch Bản An Toàn TikTok</button>
       </div>
     </article>
   `
@@ -547,29 +589,38 @@ async function runGeminiDailyPicks() {
     if (!res.ok) throw new Error(data.detail || "Không thể phân tích kèo hôm nay.");
 
     const b = data.brief || {};
+    state.dailyAiPicks = b.top_picks || [];
     box.innerHTML = `
-      <div class="ai-block-head" style="margin-bottom:8px;">
-        <h3>🧠 ${escapeHtml(b.brief_headline || "Báo Cáo Chốt Kèo Nổ View Hôm Nay")}</h3>
+      <div class="ai-block-head" style="margin-bottom:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3>🧠 ${escapeHtml(b.brief_headline || "Báo Cáo Chốt Top 8 Kèo Nổ View Đa Dạng Hôm Nay")}</h3>
+          <span class="pill pill-ok">🛡 Hook An Toàn TikTok</span>
+        </div>
         <span class="pill pill-ok">${escapeHtml(data.model_used || "")}</span>
       </div>
       <p class="small" style="color:#dbeafe; margin-bottom:10px;">${escapeHtml(b.market_pulse || "")}</p>
-      ${(b.top_picks || [])
+      ${state.dailyAiPicks
         .map(
-          (item) => `
+          (item, idx) => `
         <div class="daily-ai-pick">
           <div class="pick-head" style="margin-bottom:6px;">
             <strong style="font-size:0.96rem; color:#fff;">#${item.rank}. ${escapeHtml(item.topic_vi)}</strong>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              ${item.category_tag ? `<span class="pill pill-ok">${escapeHtml(item.category_tag)}</span>` : ""}
               <span class="pill pill-rose">Xác suất nổ: ${item.explosion_probability}%</span>
               <span class="pill pill-cyan">Cạnh tranh: ${escapeHtml(item.competition_level)}</span>
             </div>
           </div>
           <div class="vi-desc-box shock-highlight" style="margin-top:0; max-width:none;">🇻🇳 ${escapeHtml(item.vi_summary)}</div>
-          <p class="small muted" style="margin-top:7px;"><strong>Đối chiếu X × TikTok:</strong> ${escapeHtml(item.cross_platform_insight)}</p>
-          <p class="small" style="margin-top:6px; color:#fde68a;"><strong>🔥 Hook 3 giây nên dùng ngay:</strong> "${escapeHtml(item.winning_hook_3s)}"</p>
+          ${item.content_angle ? `<p class="small" style="margin-top:7px; color:#c4b5fd;"><strong>💡 Góc khai thác sáng tạo:</strong> ${escapeHtml(item.content_angle)}</p>` : ""}
+          <p class="small muted" style="margin-top:6px;"><strong>Đối chiếu X × TikTok:</strong> ${escapeHtml(item.cross_platform_insight)}</p>
+          <p class="small" style="margin-top:6px; color:#fde68a;"><strong>🔥 Hook 3 giây an toàn TikTok:</strong> "${escapeHtml(item.winning_hook_3s)}"</p>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; flex-wrap:wrap; gap:8px;">
             <span class="small" style="color:#6ee7b7;">⏰ ${escapeHtml(item.best_platform_and_timing)}</span>
-            <button class="btn btn-ghost-sm" data-copy-text="${escapeHtml(item.winning_hook_3s)}">Copy Hook 3s</button>
+            <div class="action-cell">
+              <button class="btn btn-ghost-sm" data-copy-text="${escapeHtml(item.winning_hook_3s)}">Copy Hook 3s</button>
+              <button class="btn btn-primary btn-sm" data-daily-ai-studio="${idx}">⚡ Viết Kịch Bản JP/VI</button>
+            </div>
           </div>
         </div>
       `
@@ -577,14 +628,14 @@ async function runGeminiDailyPicks() {
         .join("")}
     `;
     box.classList.remove("hidden");
-    showToast("Gemini đã chốt xong Top 5 kèo dễ nổ view nhất hôm nay!");
+    showToast(`Gemini đã chốt xong Top ${state.dailyAiPicks.length} kèo đa dạng dễ nổ view nhất hôm nay!`);
   } catch (err) {
     errBox.textContent = "⚠ " + err.message;
     errBox.classList.remove("hidden");
   } finally {
     btn.classList.remove("loading");
     btn.disabled = false;
-    txt.textContent = "🧠 Gemini AI Chốt Kèo Hôm Nay";
+    txt.textContent = "🧠 Gemini AI Chốt Top 8 Kèo Đa Dạng";
   }
 }
 
@@ -1065,13 +1116,29 @@ function renderAiPack(c, modelUsed = "") {
     const viHook = c.vi_hook || "";
     const viBody = c.vi_body || "";
     const viFull = `${viHeadline}\n\n${viHook}\n\n${viBody}`.trim();
+    const safeReplacements = Array.isArray(c.tiktok_safe_replacements) ? c.tiktok_safe_replacements : [];
 
     area.innerHTML = `
+      <div class="safety-box">
+        <strong>🛡 Đã rà soát chuẩn Chính Sách Cộng Đồng TikTok:</strong>
+        ${
+          safeReplacements.length > 0
+            ? `Đã tự động thay thế <strong>${safeReplacements.length} từ/cụm từ nhạy cảm</strong> bằng từ đồng nghĩa an toàn để tránh vi phạm & bóp tương tác:`
+            : `Toàn bộ kịch bản tiếng Nhật & bản dịch tiếng Việt đã sử dụng ngôn từ an toàn, không chứa từ khóa nhạy cảm bị TikTok hạn chế.`
+        }
+        ${
+          safeReplacements.length > 0
+            ? `<div class="safety-chips">${safeReplacements.map((r) => `<span class="safety-chip">${escapeHtml(r)}</span>`).join("")}</div>`
+            : ""
+        }
+      </div>
+
       <div class="ai-block" style="border-color: rgba(255, 51, 102, 0.45);">
         <div class="ai-block-head" style="flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <h3>🇯🇵 Bản Tin Cực Sốc (Tiếng Nhật)</h3>
             <span class="pill pill-rose">~${jpCharCount} chữ JP</span>
+            <span class="pill pill-ok">🛡 An toàn TikTok ✓</span>
             ${modelUsed ? `<span class="pill pill-ok">${escapeHtml(modelUsed)}</span>` : ""}
           </div>
           <button class="btn btn-primary btn-sm" id="copyJpAllBtn">📋 Copy Bản Tiếng Nhật</button>
@@ -1293,6 +1360,20 @@ function initEvents() {
   document.getElementById("genreFilter").addEventListener("change", renderTable);
   document.getElementById("sortBy").addEventListener("change", renderTable);
 
+  document.querySelectorAll("#todaySignalFilter .filter-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#todaySignalFilter .filter-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.todaySignalFilter = btn.dataset.signal || "ALL";
+      renderTodayPicks();
+    });
+  });
+
+  document.getElementById("todayCategoryFilter")?.addEventListener("change", (e) => {
+    state.todayCategoryFilter = e.target.value || "ALL";
+    renderTodayPicks();
+  });
+
   document.body.addEventListener("click", async (e) => {
     const openIdxEl = e.target.closest("[data-open-idx]");
     if (openIdxEl && state.scanData) {
@@ -1471,6 +1552,33 @@ function initEvents() {
     const copyBtn = e.target.closest("[data-copy-text]");
     if (copyBtn) {
       copyText(copyBtn.dataset.copyText);
+      return;
+    }
+
+    const dailyAiStudioBtn = e.target.closest("[data-daily-ai-studio]");
+    if (dailyAiStudioBtn) {
+      const idx = Number(dailyAiStudioBtn.dataset.dailyAiStudio);
+      const item = (state.dailyAiPicks || [])[idx];
+      if (item) {
+        const kw = item.source_keyword || item.topic_vi;
+        openDrawerBase(kw, true, {
+          keyword: kw,
+          search_query: kw.slice(0, 26),
+          vi_title: item.topic_vi,
+          vi_description: `${item.vi_summary}\n\n[Góc khai thác] ${item.content_angle || ""}\n[Đối chiếu X × TikTok] ${item.cross_platform_insight || ""}`,
+          genre: item.category_tag || "Gemini Top 8 Hôm Nay",
+          tweet_volume: 0,
+          estimated_views: 0,
+          total_comments: 0,
+          x_search_url: `https://x.com/search?q=${encodeURIComponent(kw.slice(0, 32))}&f=top`,
+        });
+        document.getElementById("customAngleInput").value = item.content_angle || "";
+        document.getElementById("dsViews").textContent = item.explosion_probability + "%";
+        document.getElementById("dsComments").textContent = "Top #" + item.rank;
+        document.getElementById("dsLikes").textContent = "—";
+        document.getElementById("dsRetweets").textContent = "—";
+        document.getElementById("dsEngRate").textContent = item.competition_level || "—";
+      }
       return;
     }
 

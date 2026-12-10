@@ -95,8 +95,10 @@ class TikTokVideoItem(BaseModel):
 
 class TodayExplosionPick(BaseModel):
     rank: int
-    signal_type: str  # CROSS_PLATFORM_BOOM | X_TO_TIKTOK_GAP | TIKTOK_VELOCITY_BOOM
+    signal_type: str  # CROSS_PLATFORM_BOOM | X_TO_TIKTOK_GAP | TIKTOK_VELOCITY_BOOM | CONTROVERSY_DEBATE | TRENDING_CULTURE_WAVE
     signal_label: str
+    category: str = "Tin Sốc Xã Hội"
+    content_angle: str = ""
     explosion_score: float
     vi_title: str
     vi_description: str
@@ -152,23 +154,31 @@ class TrendDetailResponse(BaseModel):
 
 class ContentSuggestionPack(BaseModel):
     topic_keyword: str = Field(description="Từ khóa/tiêu đề sự việc gốc trên X/TikTok Nhật.")
-    jp_headline: str = Field(description="Tiêu đề tin tức cực sốc bằng tiếng Nhật, ngắn gọn, giật tít mạnh (vd bắt đầu bằng 【衝撃】 hoặc 【物議】).")
-    jp_hook: str = Field(description="Câu hook mở đầu 1-2 câu cực sốc bằng tiếng Nhật khiến người đọc/người xem dừng lại ngay lập tức.")
-    jp_body: str = Field(description="Nội dung chính của bản tin giật tít bằng tiếng Nhật, viết cực kỳ súc tích, không lan man, đi thẳng vào diễn biến sốc và phản ứng tranh cãi của dư luận Nhật, kết thúc bằng 1 câu chốt gây suy ngẫm/tranh luận. Độ dài phần nội dung + tiêu đề + hook tổng khoảng 450-550 ký tự tiếng Nhật.")
-    jp_hashtags: List[str] = Field(description="5-7 hashtag tiếng Nhật phù hợp trend X/TikTok Nhật.")
-    vi_headline: str = Field(description="Bản dịch tiếng Việt sát nghĩa, giật tít mạnh của jp_headline.")
-    vi_hook: str = Field(description="Bản dịch tiếng Việt sát nghĩa của jp_hook.")
-    vi_body: str = Field(description="Bản dịch tiếng Việt sát nghĩa, dễ hiểu toàn bộ nội dung jp_body bên trên.")
+    jp_headline: str = Field(description="Tiêu đề tin tức cực sốc bằng tiếng Nhật (đã né toàn bộ từ cấm TikTok bằng từ đồng nghĩa an toàn), ngắn gọn, giật tít mạnh (vd bắt đầu bằng 【衝撃】 hoặc 【物議】).")
+    jp_hook: str = Field(description="Câu hook mở đầu 1-2 câu cực sốc bằng tiếng Nhật (an toàn chính sách TikTok) khiến người xem dừng lại ngay lập tức.")
+    jp_body: str = Field(description="Nội dung chính của bản tin giật tít bằng tiếng Nhật, viết cực kỳ súc tích, không lan man, ĐÃ THAY THẾ mọi từ ngữ nhạy cảm/vi phạm chính sách cộng đồng TikTok bằng từ đồng nghĩa tự nhiên (婉曲表現). Độ dài phần nội dung + tiêu đề + hook tổng đạt đúng mục tiêu (~550 ký tự tiếng Nhật).")
+    jp_hashtags: List[str] = Field(description="5-6 hashtag tiếng Nhật an toàn chính sách TikTok, phù hợp trend X/TikTok Nhật.")
+    vi_headline: str = Field(description="Bản dịch tiếng Việt sát nghĩa, giật tít mạnh và an toàn chính sách TikTok của jp_headline.")
+    vi_hook: str = Field(description="Bản dịch tiếng Việt sát nghĩa, an toàn chính sách TikTok của jp_hook.")
+    vi_body: str = Field(description="Bản dịch tiếng Việt sát nghĩa, dễ hiểu và an toàn chính sách TikTok toàn bộ nội dung jp_body bên trên.")
+    tiktok_policy_safe: bool = Field(default=True, description="Xác nhận kịch bản đã được rà soát an toàn theo chính sách cộng đồng TikTok.")
+    tiktok_safe_replacements: List[str] = Field(
+        default_factory=list,
+        description="Danh sách các từ ngữ nhạy cảm/dễ vi phạm chính sách TikTok đã được tự động thay thế bằng từ đồng nghĩa an toàn (định dạng 'từ gốc → từ thay thế').",
+    )
     fact_check_note: str = Field(description="1-2 câu ngắn bằng tiếng Việt lưu ý kiểm chứng thông tin chính xác trước khi đăng.")
 
 
 class DailyPickAI(BaseModel):
-    rank: int = Field(description="Thứ hạng ưu tiên làm ngay hôm nay (1..5).")
-    topic_vi: str = Field(description="Tên chủ đề tin sốc/tranh cãi bằng tiếng Việt cực thu hút.")
-    vi_summary: str = Field(description="2-3 dòng tiếng Việt mô tả rõ nội dung vụ việc là gì.")
+    rank: int = Field(description="Thứ hạng ưu tiên làm ngay hôm nay (1..8).")
+    category_tag: str = Field(default="Tin Sốc Xã Hội", description="Nhóm chủ đề đa dạng: Sự cố Xã hội / Tranh luận 2 phe / Đời sống & Kinh tế Nhật / Giao thông & Đô thị / Giải trí & Văn hóa / Công nghệ & Thể thao / Xu hướng TikTok JP.")
+    topic_vi: str = Field(description="Tên chủ đề bằng tiếng Việt cực thu hút và an toàn chính sách TikTok.")
+    source_keyword: str = Field(default="", description="Từ khóa/tiêu đề gốc tiếng Nhật tương ứng để mở nhanh sang Gemini Studio viết kịch bản.")
+    vi_summary: str = Field(description="2-3 dòng tiếng Việt mô tả rõ nội dung vụ việc/xu hướng (dùng ngôn từ an toàn chính sách TikTok).")
+    content_angle: str = Field(default="", description="Góc khai thác sáng tạo khác biệt để hút view & bình luận (vd: So sánh Nhật-Việt, Bóc tách 2 phe, Góc khuất xã hội, Review nhanh 45s).")
     cross_platform_insight: str = Field(description="Phân tích đối chiếu giữa X Nhật và TikTok Nhật: bên nào đang nổ, bên nào còn trống kèo cơ hội vàng.")
     explosion_probability: int = Field(description="Xác suất nổ view hôm nay từ 1 đến 100.")
-    winning_hook_3s: str = Field(description="Câu hook 3 giây đầu mạnh nhất nên dùng ngay cho clip TikTok/Reels hôm nay.")
+    winning_hook_3s: str = Field(description="Câu hook 3 giây đầu mạnh nhất và AN TOÀN chính sách TikTok nên dùng ngay cho clip TikTok/Reels hôm nay.")
     best_platform_and_timing: str = Field(description="Nên đăng nền tảng nào trước (TikTok/Reels/Shorts/FB) và khung giờ/tốc độ cần ra bài.")
     competition_level: str = Field(description="Mức độ cạnh tranh hiện tại: Thấp (Cơ hội vàng) / Trung bình / Cao.")
 
@@ -176,7 +186,7 @@ class DailyPickAI(BaseModel):
 class DailyExplosionBrief(BaseModel):
     brief_headline: str = Field(description="Tiêu đề tóm tắt cục diện content Nhật Bản nóng nhất hôm nay.")
     market_pulse: str = Field(description="2-3 câu nhận định tổng quan bức tranh X × TikTok Nhật Bản trong ngày hôm nay.")
-    top_picks: List[DailyPickAI] = Field(description="Top 5 kèo content có khả năng nổ view cao nhất hôm nay xếp theo thứ tự ưu tiên làm ngay.")
+    top_picks: List[DailyPickAI] = Field(description="Top 8 kèo content ĐA DẠNG CHỦ ĐỀ có khả năng nổ view cao nhất hôm nay, KHÔNG trùng lặp sự việc.")
 
 
 class GenerateContentRequest(BaseModel):

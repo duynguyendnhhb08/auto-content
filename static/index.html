@@ -107,17 +107,17 @@
     <section id="tab-today" class="tab-panel active">
       <div class="today-hero">
         <div class="today-hero-left">
-          <div class="badge-live" style="display:inline-block; margin-bottom:8px;">⏱ CHỈ THỐNG KÊ VIEW HOT TRONG 24H</div>
+          <div class="badge-live" style="display:inline-block; margin-bottom:8px;">⏱ CHỈ THỐNG KÊ VIEW HOT TRONG 24H • ĐA CHỦ ĐỀ</div>
           <h2>🎯 Đối Chiếu X × TikTok (24h) — Content Dễ Nổ View Nhất Hôm Nay</h2>
           <p class="muted">
-            Hệ thống tự động quét song song <strong>X Nhật</strong> và <strong>TikTok Nhật</strong> theo thời gian thực để tìm:
-            <strong>🔥 Chủ đề đang nổ cả 2 sàn</strong>, <strong>⚡ Cơ hội vàng X → TikTok</strong> (bùng nổ triệu view trên X hôm nay nhưng TikTok chưa bão hòa), và <strong>📈 Video TikTok tăng tốc nhanh nhất</strong>.
+            Hệ thống tự động quét song song <strong>X Nhật</strong> và <strong>TikTok Nhật</strong> để gợi ý đa dạng tới <strong>18 kèo nổ view khác nhau</strong>:
+            <strong>🔥 Nổ cả 2 sàn</strong>, <strong>⚡ Cơ hội vàng X → TikTok</strong>, <strong>⚔️ Tranh luận 2 phe gắt</strong>, <strong>📈 Video TikTok tăng tốc</strong> và <strong>🌊 Trend đời sống/kinh tế/giải trí sạch</strong>.
           </p>
         </div>
         <div class="today-hero-actions">
           <button id="runDailyAiBtn" class="btn btn-primary">
             <span class="btn-spinner" id="dailyAiSpinner"></span>
-            <span id="dailyAiBtnText">🧠 Gemini AI Chốt Kèo Hôm Nay</span>
+            <span id="dailyAiBtnText">🧠 Gemini AI Chốt Top 8 Kèo Đa Dạng</span>
           </button>
         </div>
       </div>
@@ -125,7 +125,23 @@
       <div id="dailyAiError" class="banner banner-error hidden"></div>
       <div id="dailyAiBox" class="daily-ai-box hidden"></div>
 
-      <h3 class="section-title" style="margin-top: 14px;">⚡ Bảng Đối Chiếu Nổ View Thời Gian Thực (X × TikTok)</h3>
+      <div class="today-filter-bar">
+        <div class="today-filter-pills" id="todaySignalFilter">
+          <button type="button" class="filter-pill active" data-signal="ALL">🌐 Tất cả</button>
+          <button type="button" class="filter-pill" data-signal="CROSS_PLATFORM_BOOM">🔥 Nổ 2 sàn</button>
+          <button type="button" class="filter-pill" data-signal="X_TO_TIKTOK_GAP">⚡ X → TikTok</button>
+          <button type="button" class="filter-pill" data-signal="CONTROVERSY_DEBATE">⚔️ Tranh luận gắt</button>
+          <button type="button" class="filter-pill" data-signal="TIKTOK_VELOCITY_BOOM">📈 TikTok 24h</button>
+          <button type="button" class="filter-pill" data-signal="TRENDING_CULTURE_WAVE">🌊 Trend đa chủ đề</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <select id="todayCategoryFilter" class="select-sm">
+            <option value="ALL">Tất cả lĩnh vực</option>
+          </select>
+          <span class="muted small" id="todayPicksCountInfo">0 gợi ý</span>
+        </div>
+      </div>
+
       <div id="todayPicksGrid" class="picks-grid"></div>
     </section>
 
@@ -309,7 +325,7 @@
           <div class="empty-studio">
             <div class="empty-icon">⚡</div>
             <h3>Sẵn sàng viết Bản Tin Cực Sốc Tiếng Nhật (~500 chữ)</h3>
-            <p class="muted">Gemini AI sẽ đọc bài đăng & bình luận thực tế 24h rồi viết gọn thành <strong>1 đoạn tin tức tiếng Nhật cực sốc (~500 chữ, không lan man)</strong> gồm Tiêu đề, Hook, Nội dung giật tít — kèm <strong>bản dịch tiếng Việt đầy đủ ngay bên dưới</strong>.</p>
+            <p class="muted">Gemini AI sẽ đọc bài đăng & bình luận thực tế 24h rồi viết gọn thành <strong>1 đoạn tin tức tiếng Nhật cực sốc (~550 chữ, không lan man)</strong> kèm <strong>bản dịch tiếng Việt đầy đủ ngay bên dưới</strong> — và <strong>🛡 tự động thay thế mọi từ ngữ vi phạm chính sách cộng đồng TikTok bằng từ đồng nghĩa an toàn</strong>.</p>
           </div>
         </div>
       </div>
