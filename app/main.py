@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import (
@@ -48,6 +48,7 @@ init_db()
 app = FastAPI(
     title="X-JP Radar — Quét Tin Sốc Trên X & TikTok Nhật Bản",
     version=APP_VERSION,
+    redirect_slashes=False,
 )
 
 app.add_middleware(
@@ -59,18 +60,47 @@ app.add_middleware(
 )
 
 
+def _resolve_static_dir():
+    for cand in (
+        STATIC_DIR,
+        STATIC_DIR.parent / "static",
+        __import__("pathlib").Path(__file__).resolve().parent.parent / "static",
+        __import__("pathlib").Path.cwd() / "static",
+    ):
+        if cand.exists() and (cand / "index.html").exists():
+            return cand
+    return STATIC_DIR
+
+
+RESOLVED_STATIC_DIR = _resolve_static_dir()
+
+
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
 
 
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+if RESOLVED_STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(RESOLVED_STATIC_DIR)), name="static")
 
 
-@app.get("/")
-async def serve_index() -> FileResponse:
-    return FileResponse(str(STATIC_DIR / "index.html"))
+def _read_index_html() -> str:
+    idx_file = RESOLVED_STATIC_DIR / "index.html"
+    if idx_file.exists():
+        return idx_file.read_text(encoding="utf-8")
+    return "<h1>X-JP Radar</h1><p>static/index.html not found.</p>"
+
+
+@app.get("/", response_class=HTMLResponse)
+@app.get("/index.html", response_class=HTMLResponse)
+@app.get("/app/main.py", response_class=HTMLResponse)
+async def serve_index() -> HTMLResponse:
+    return HTMLResponse(content=_read_index_html())
+
+
+@app.get("/favicon.ico")
+async def favicon() -> Response:
+    return Response(status_code=204)
 
 
 @app.get("/api/health")
