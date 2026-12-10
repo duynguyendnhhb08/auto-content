@@ -52,11 +52,59 @@ function formatTime(iso) {
   }
 }
 
+// --- Client-side config storage (ensures keys persist seamlessly on Vercel serverless) ---
+const LOCAL_CFG_KEY = "xjp_radar_user_cfg_v1";
+
+function loadLocalCfg() {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL_CFG_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalCfg(payload) {
+  try {
+    const cur = loadLocalCfg();
+    const merged = { ...cur };
+    for (const [k, v] of Object.entries(payload || {})) {
+      if (v === "__CLEAR__") {
+        delete merged[k];
+      } else if (v !== undefined && v !== null && String(v).trim() !== "") {
+        merged[k] = String(v).trim();
+      }
+    }
+    localStorage.setItem(LOCAL_CFG_KEY, JSON.stringify(merged));
+  } catch {}
+}
+
+function getCfgHeaders() {
+  const c = loadLocalCfg();
+  const h = {};
+  if (c.gemini_api_key) h["x-cfg-gemini-key"] = c.gemini_api_key;
+  if (c.gemini_model) h["x-cfg-gemini-model"] = c.gemini_model;
+  if (c.x_provider) h["x-cfg-x-provider"] = c.x_provider;
+  if (c.twitterapi_io_key) h["x-cfg-twitterapi-key"] = c.twitterapi_io_key;
+  if (c.x_bearer_token) h["x-cfg-x-bearer"] = c.x_bearer_token;
+  if (c.rapidapi_key) h["x-cfg-rapidapi-key"] = c.rapidapi_key;
+  if (c.rapidapi_host) h["x-cfg-rapidapi-host"] = c.rapidapi_host;
+  if (c.apify_api_token) h["x-cfg-apify-token"] = c.apify_api_token;
+  return h;
+}
+
+function apiFetch(url, options = {}) {
+  const headers = { ...getCfgHeaders(), ...(options.headers || {}) };
+  return fetch(url, { ...options, headers });
+}
+
 // --- API Calls ---
 async function fetchSettings() {
-  const res = await fetch("/api/settings");
+  const res = await apiFetch("/api/settings");
   const data = await res.json();
   state.settings = data;
+  if (data.is_serverless) {
+    document.getElementById("checkUpdateBtn")?.classList.add("hidden");
+  }
   renderSettingsStatus();
 }
 
@@ -265,7 +313,7 @@ async function runLiveScan() {
   txt.textContent = "Đang quét X × TikTok Nhật...";
 
   try {
-    const res = await fetch("/api/scan?enrich_top=8", { method: "POST" });
+    const res = await apiFetch("/api/scan?enrich_top=8", { method: "POST" });
     if (!res.ok) throw new Error(await res.text());
     state.scanData = await res.json();
     renderDashboard();
@@ -490,7 +538,11 @@ async function runGeminiDailyPicks() {
   txt.textContent = "Gemini đang đối chiếu X × TikTok...";
 
   try {
-    const res = await fetch("/api/ai/daily-picks", { method: "POST" });
+    const res = await apiFetch("/api/ai/daily-picks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state.scanData || {}),
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Không thể phân tích kèo hôm nay.");
 
@@ -864,7 +916,7 @@ async function openTrendDrawerByObj(trendObj, openStudio = false) {
       search_query: trendObj.search_query || "",
       limit: "20",
     });
-    const res = await fetch(`/api/trend/detail?${params.toString()}`);
+    const res = await apiFetch(`/api/trend/detail?${params.toString()}`);
     const detail = await res.json();
     state.activeDetail = detail;
 
@@ -967,7 +1019,7 @@ async function triggerGeminiGeneration() {
     const abortTimer = setTimeout(() => controller.abort(), 50000);
     let res;
     try {
-      res = await fetch("/api/ai/generate", {
+      res = await apiFetch("/api/ai/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -1151,7 +1203,8 @@ async function saveSettingsForm(e) {
     apify_api_token: document.getElementById("setApifyToken").value.trim(),
   };
 
-  const res = await fetch("/api/settings", {
+  saveLocalCfg(payload);
+  const res = await apiFetch("/api/settings", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -1445,6 +1498,8 @@ function initEvents() {
 (async function boot() {
   initEvents();
   await fetchSettings();
-  checkForAppUpdate(false);
+  if (!state.settings?.is_serverless) {
+    checkForAppUpdate(false);
+  }
   await Promise.all([loadLatestScan(), loadHistory()]);
 })();

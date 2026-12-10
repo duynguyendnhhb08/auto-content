@@ -4,14 +4,21 @@ import asyncio
 import csv
 import io
 from datetime import datetime, timezone
-from pathlib import Path
+from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import STATIC_DIR, has_active_x_api, load_settings, save_settings, to_public_settings
+from app.config import (
+    IS_SERVERLESS,
+    STATIC_DIR,
+    has_active_x_api,
+    load_settings,
+    save_settings,
+    to_public_settings,
+)
 from app.database import (
     delete_generated_content,
     get_latest_scan,
@@ -35,6 +42,9 @@ from app.services.updater import apply_update, check_for_updates, get_update_sta
 from app.services.x_providers import get_trend_posts_and_comments
 from app.version import APP_VERSION
 
+# Initialize SQLite safely at import time as well (required for Vercel serverless runtimes)
+init_db()
+
 app = FastAPI(
     title="X-JP Radar — Quét Tin Sốc Trên X & TikTok Nhật Bản",
     version=APP_VERSION,
@@ -54,7 +64,8 @@ def on_startup() -> None:
     init_db()
 
 
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.get("/")
@@ -64,7 +75,12 @@ async def serve_index() -> FileResponse:
 
 @app.get("/api/health")
 async def health_check() -> dict:
-    return {"status": "ok", "version": APP_VERSION, "time": datetime.now(timezone.utc).isoformat()}
+    return {
+        "status": "ok",
+        "version": APP_VERSION,
+        "serverless": IS_SERVERLESS,
+        "time": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 @app.get("/api/update/check")
@@ -79,6 +95,11 @@ async def api_update_status() -> dict:
 
 @app.post("/api/update/apply")
 async def api_apply_update() -> dict:
+    if IS_SERVERLESS:
+        return {
+            "status": "up_to_date",
+            "message": "Bản web trên Vercel tự động cập nhật mỗi khi GitHub có bản mới.",
+        }
     try:
         return await apply_update()
     except Exception as exc:
@@ -86,14 +107,18 @@ async def api_apply_update() -> dict:
 
 
 @app.get("/api/settings", response_model=PublicSettings)
-async def api_get_settings() -> PublicSettings:
-    return to_public_settings(load_settings())
+async def api_get_settings(request: Request) -> PublicSettings:
+    return to_public_settings(load_settings(request.headers))
 
 
 @app.post("/api/settings", response_model=PublicSettings)
-async def api_update_settings(payload: AppSettings) -> PublicSettings:
+async def api_update_settings(payload: AppSettings, request: Request) -> PublicSettings:
     updated = save_settings(payload)
-    return to_public_settings(updated)
+    # On serverless, merge any header values with the saved object for immediate response
+    effective = load_settings(request.headers)
+    if updated.gemini_api_key:
+        effective = updated
+    return to_public_settings(effective)
 
 
 @app.get("/api/scan/latest")
@@ -105,11 +130,10 @@ async def api_latest_scan() -> dict:
 
 
 @app.post("/api/scan", response_model=ScanResult)
-async def api_run_scan(enrich_top: int = Query(default=8, ge=3, le=20)) -> ScanResult:
-    settings = load_settings()
+async def api_run_scan(request: Request, enrich_top: int = Query(default=8, ge=3, le=20)) -> ScanResult:
+    settings = load_settings(request.headers)
     x_ready = has_active_x_api(settings)
 
-    # Scan X Japan + TikTok Japan concurrently in real time
     x_res, tt_res = await asyncio.gather(
         scan_x_japan(settings=settings, enrich_top_n=enrich_top),
         fetch_tiktok_japan_videos(settings=settings),
@@ -118,7 +142,6 @@ async def api_run_scan(enrich_top: int = Query(default=8, ge=3, le=20)) -> ScanR
     tiktok_videos, tt_warnings = tt_res
     warnings = x_warnings + tt_warnings
 
-    # Cross-reference X Japan × TikTok Japan to surface Today's Top View-Explosion Picks
     today_picks = build_today_explosion_picks(trends, tiktok_videos, top_n=8)
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -147,16 +170,25 @@ async def api_run_scan(enrich_top: int = Query(default=8, ge=3, le=20)) -> ScanR
         today_picks=today_picks,
         warnings=warnings,
     )
-    save_scan(now_iso, provider_label, result.model_dump())
+    try:
+        save_scan(now_iso, provider_label, result.model_dump())
+    except Exception:
+        pass
     return result
 
 
 @app.post("/api/ai/daily-picks")
-async def api_ai_daily_picks() -> dict:
-    settings = load_settings()
-    latest = get_latest_scan()
+async def api_ai_daily_picks(
+    request: Request,
+    scan_data: Optional[Dict[str, Any]] = Body(default=None),
+) -> dict:
+    settings = load_settings(request.headers)
+    latest = scan_data if (isinstance(scan_data, dict) and scan_data.get("trends")) else get_latest_scan()
     if not latest:
-        raise HTTPException(status_code=400, detail="Chưa có dữ liệu quét X & TikTok. Hãy bấm '⚡ Quét X + TikTok' trước.")
+        raise HTTPException(
+            status_code=400,
+            detail="Chưa có dữ liệu quét X & TikTok. Hãy bấm '⚡ Quét X + TikTok' trước.",
+        )
     try:
         brief, model_used = await generate_daily_explosion_brief(latest, settings)
     except ValueError as exc:
@@ -173,24 +205,24 @@ async def api_ai_daily_picks() -> dict:
 
 @app.get("/api/trend/detail", response_model=TrendDetailResponse)
 async def api_trend_detail(
+    request: Request,
     keyword: str = Query(..., min_length=1),
     search_query: str = Query(default=""),
     limit: int = Query(default=20, ge=5, le=40),
 ) -> TrendDetailResponse:
-    settings = load_settings()
+    settings = load_settings(request.headers)
     return await get_trend_posts_and_comments(
         keyword=keyword, settings=settings, limit=limit, search_query=search_query
     )
 
 
 @app.post("/api/ai/generate")
-async def api_generate_content(req: GenerateContentRequest) -> dict:
-    settings = load_settings()
+async def api_generate_content(req: GenerateContentRequest, request: Request) -> dict:
+    settings = load_settings(request.headers)
 
     posts = req.posts
     total_views = req.total_views
     total_comments = req.total_comments
-    # Avoid blocking Gemini behind a redundant X API call when vi_description already gives full context
     if not posts and not req.vi_description.strip() and has_active_x_api(settings):
         try:
             detail = await asyncio.wait_for(
@@ -220,12 +252,16 @@ async def api_generate_content(req: GenerateContentRequest) -> dict:
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi gọi Gemini API: {exc}")
 
-    record_id = save_generated_content(
-        keyword=req.keyword,
-        tone=req.tone,
-        model_used=model_used,
-        content=pack.model_dump(),
-    )
+    record_id = 0
+    try:
+        record_id = save_generated_content(
+            keyword=req.keyword,
+            tone=req.tone,
+            model_used=model_used,
+            content=pack.model_dump(),
+        )
+    except Exception:
+        pass
     return {
         "id": record_id,
         "model_used": model_used,

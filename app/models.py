@@ -209,6 +209,7 @@ class PublicSettings(BaseModel):
     gemini_model: str
     x_provider: str
     x_api_ready: bool
+    is_serverless: bool = False
     twitterapi_io_configured: bool
     x_bearer_configured: bool
     rapidapi_configured: bool
