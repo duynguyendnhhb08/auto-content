@@ -36,7 +36,7 @@ TONE_INSTRUCTIONS: Dict[str, str] = {
 ALLOWED_MODELS = {
     "gemini-3.1-flash-lite",
     "gemini-3.5-flash-lite",
-    "gemini-4-argon",
+    "gemini-4-carbon",
     "gemini-4-hydrogen",
     "gemini-4-neon",
 }
@@ -45,7 +45,7 @@ ALLOWED_MODELS = {
 FALLBACK_ORDER = [
     "gemini-3.1-flash-lite",
     "gemini-3.5-flash-lite",
-    "gemini-4-argon",
+    "gemini-4-carbon",
     "gemini-4-hydrogen",
 ]
 
@@ -94,6 +94,9 @@ Nguyên tắc BẮT BUỘC:
 
 
 def _build_model_chain(preferred: str) -> List[str]:
+    # Auto-migrate deprecated gemini-4-argon -> gemini-3.1-flash-lite (fastest) with gemini-4-carbon in fallback
+    if preferred == "gemini-4-argon":
+        preferred = "gemini-3.1-flash-lite"
     start = preferred if preferred in ALLOWED_MODELS else "gemini-3.1-flash-lite"
     chain = [start]
     for m in FALLBACK_ORDER:
@@ -107,6 +110,10 @@ def _is_retryable_error(exc: Exception) -> bool:
         return True
     msg = str(exc).lower()
     markers = (
+        "404",
+        "not_found",
+        "no longer available",
+        "deprecated",
         "503",
         "429",
         "500",
@@ -255,7 +262,7 @@ async def generate_shock_content(
         ContentSuggestionPack.model_json_schema(),
         ContentSuggestionPack.model_validate_json,
         max_tokens=2800,
-        per_model_timeout=18.0,
+        per_model_timeout=22.0,
     )
 
     # Fast length guardrail (max 15s) if Gemini under-counted Japanese characters
@@ -350,7 +357,7 @@ Hãy chọn **ĐÚNG 8 KÈO ĐA DẠNG CHỦ ĐỀ** dễ NỔ VIEW NHẤT HÔM 
         DailyExplosionBrief.model_json_schema(),
         DailyExplosionBrief.model_validate_json,
         max_tokens=3400,
-        per_model_timeout=22.0,
+        per_model_timeout=25.0,
     )
     brief = sanitize_daily_brief(brief)
     return brief, model_used

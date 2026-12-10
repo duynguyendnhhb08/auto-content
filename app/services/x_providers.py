@@ -388,6 +388,27 @@ async def fetch_posts_apify(
     return posts, posts[2:12]
 
 
+def format_x_provider_error(provider: str, exc: Exception) -> str:
+    msg = str(exc)
+    low = msg.lower()
+    if "402" in low or "payment required" in low or "insufficient" in low or "credit" in low:
+        return (
+            f"Tài khoản X API ({provider}) đã hết credit (402 Payment Required) — hệ thống tự động chuyển sang "
+            f"nguồn X Japan Trends miễn phí (Trends24 + GetDayTrends X JP). Hãy nạp thêm credit hoặc đổi Key khác trong '⚙ Cài đặt API' để kéo lại bài X & view thật."
+        )
+    if "401" in low or "403" in low or "unauthorized" in low or "forbidden" in low:
+        return (
+            f"X API Key ({provider}) không hợp lệ hoặc hết hạn (401/403) — đang dùng nguồn X Japan Trends miễn phí. "
+            f"Kiểm tra lại Key trong '⚙ Cài đặt API'."
+        )
+    if "429" in low or "too many requests" in low:
+        return (
+            f"X API ({provider}) tạm giới hạn tốc độ (429) — đang hiển thị nguồn X Japan Trends miễn phí. "
+            f"Thử bấm quét lại sau 5–10 giây."
+        )
+    return f"Không gọi được X API ({provider}): {type(exc).__name__} — đang dùng nguồn X Japan Trends miễn phí."
+
+
 async def search_x_with_provider(
     client: httpx.AsyncClient,
     query: str,
@@ -396,35 +417,38 @@ async def search_x_with_provider(
     fetch_replies: bool = True,
 ) -> Tuple[List[XPostItem], List[XPostItem], str, Optional[str]]:
     provider = settings.x_provider
-    if provider == "twitterapi_io" and settings.twitterapi_io_key:
-        posts, comments = await fetch_posts_twitterapi_io(
-            client, query, settings.twitterapi_io_key, limit=limit, fetch_replies=fetch_replies
-        )
-        return posts, comments, "twitterapi_io", None
+    try:
+        if provider == "twitterapi_io" and settings.twitterapi_io_key:
+            posts, comments = await fetch_posts_twitterapi_io(
+                client, query, settings.twitterapi_io_key, limit=limit, fetch_replies=fetch_replies
+            )
+            return posts, comments, "twitterapi_io", None
 
-    if provider == "x_official" and settings.x_bearer_token:
-        posts, comments = await fetch_posts_x_official(
-            client, query, settings.x_bearer_token, limit=limit
-        )
-        return posts, comments, "x_official", None
+        if provider == "x_official" and settings.x_bearer_token:
+            posts, comments = await fetch_posts_x_official(
+                client, query, settings.x_bearer_token, limit=limit
+            )
+            return posts, comments, "x_official", None
 
-    if provider == "rapidapi" and settings.rapidapi_key:
-        posts, comments = await fetch_posts_rapidapi(
-            client, query, settings.rapidapi_key, settings.rapidapi_host, limit=limit
-        )
-        return posts, comments, "rapidapi", None
+        if provider == "rapidapi" and settings.rapidapi_key:
+            posts, comments = await fetch_posts_rapidapi(
+                client, query, settings.rapidapi_key, settings.rapidapi_host, limit=limit
+            )
+            return posts, comments, "rapidapi", None
 
-    if provider == "apify" and settings.apify_api_token:
-        posts, comments = await fetch_posts_apify(
-            client, query, settings.apify_api_token, limit=limit
-        )
-        return posts, comments, "apify", None
+        if provider == "apify" and settings.apify_api_token:
+            posts, comments = await fetch_posts_apify(
+                client, query, settings.apify_api_token, limit=limit
+            )
+            return posts, comments, "apify", None
+    except Exception as exc:
+        return [], [], "x_trends_fallback", format_x_provider_error(provider, exc)
 
     return (
         [],
         [],
         "x_trends_only",
-        "Chưa kết nối X API (TwitterAPI.io / X API v2 / RapidAPI / Apify). Hãy bấm '⚙ Cài đặt API' để gắn key và lấy bài đăng X, lượt view thật & bình luận trực tiếp từ nền tảng X.",
+        "Chưa kết nối X API (TwitterAPI.io / X API v2 / RapidAPI / Apify). Đang quét từ nguồn X Japan Trends miễn phí — gắn Key trong '⚙ Cài đặt API' để xem bài X & viewCount thật.",
     )
 
 
@@ -444,7 +468,7 @@ async def get_trend_posts_and_comments(
                 client, effective_query, settings, limit=limit, fetch_replies=True
             )
         except Exception as exc:
-            warning = f"Lỗi khi gọi X API ({used_provider}): {exc}"
+            warning = format_x_provider_error(used_provider, exc)
 
         # Translate top 12 Japanese X posts & top 8 replies to Vietnamese
         if posts:

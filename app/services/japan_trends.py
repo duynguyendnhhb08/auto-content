@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
@@ -76,6 +77,34 @@ SHOCK_SIGNALS: Dict[str, str] = {
     "政府": "Chính trị / Xã hội",
     "国会": "Chính trị",
     "警察": "Cảnh sát / Pháp luật",
+    "死亡": "Sự cố nghiêm trọng",
+    "搬送": "Sự cố khẩn cấp",
+    "裏金": "Bê bối chính trị",
+    "発覚": "Phát hiện gây sốc",
+    "不祥事": "Scandal / Phốt",
+    "停電": "Sự cố hạ tầng",
+    "運転見合わせ": "Sự cố tàu điện",
+    "人身事故": "Sự việc nhà ga",
+    "欠航": "Sự cố hàng không",
+    "辞任": "Bê bối / Từ chức",
+    "更迭": "Sa thải / Phốt",
+    "書類送検": "Vụ án / Pháp luật",
+    "起訴": "Vụ án / Pháp luật",
+    "違法": "Vi phạm pháp luật",
+    "不正": "Gian lận / Phốt",
+    "流出": "Rò rỉ / Scandal",
+    "サーバー": "Sự cố hệ thống",
+    "システム": "Sự cố hệ thống",
+    "増税": "Tranh luận chính sách",
+    "減税": "Tranh luận chính sách",
+    "利上げ": "Bức xúc kinh tế",
+    "金利": "Kinh tế nóng",
+    "暴落": "Biến động mạnh",
+    "訴訟": "Tranh tụng / Pháp luật",
+    "自衛官": "Tin xã hội nóng",
+    "自衛隊": "Tin xã hội nóng",
+    "山手線": "Sự việc nhà ga",
+    "有楽町線": "Sự cố tàu điện",
 }
 
 PROMO_SPAM_KEYWORDS = (
@@ -194,6 +223,59 @@ async def fetch_trends24_x_japan(client: httpx.AsyncClient) -> List[Dict[str, An
     return results
 
 
+async def fetch_getdaytrends_x_japan(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """
+    Secondary 100% X-platform Japan Trends source (GetDayTrends X Japan) used to expand
+    coverage and keep the dashboard rich even when paid X API credits run out (402).
+    """
+    resp = await client.get("https://getdaytrends.com/japan/", headers=HEADERS, timeout=12.0)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    results: List[Dict[str, Any]] = []
+    seen = set()
+    noise_tokens = {"http", "https", "t.co", "www", "com", "jp", "rt"}
+    for tr in soup.select("table.trends tr")[:45]:
+        a = tr.select_one("td.main a")
+        if not a:
+            continue
+        keyword = a.get_text(strip=True).lstrip("\ufe0e\ufe0f").strip()
+        low = keyword.lower().lstrip("#")
+        if not keyword or len(low) <= 1 or low in noise_tokens or low.startswith("http") or low in seen:
+            continue
+        seen.add(low)
+
+        desc_el = tr.select_one("td.main span.desc")
+        desc_txt = desc_el.get_text(strip=True) if desc_el else ""
+        tweet_vol = 0
+        if desc_txt:
+            m = re.search(r"([\d,.]+)\s*([KkMm])?", desc_txt)
+            if m:
+                try:
+                    num = float(m.group(1).replace(",", ""))
+                    unit = (m.group(2) or "").lower()
+                    if unit == "k":
+                        num *= 1_000
+                    elif unit == "m":
+                        num *= 1_000_000
+                    if num <= 5_000_000:
+                        tweet_vol = int(num)
+                except ValueError:
+                    pass
+
+        results.append(
+            {
+                "rank": len(results) + 1,
+                "keyword": keyword,
+                "search_query": keyword,
+                "tweet_volume": tweet_vol,
+                "x_search_url": f"https://x.com/search?q={urllib.parse.quote(keyword)}&f=top",
+                "source": "getdaytrends_x_jp",
+            }
+        )
+    return results
+
+
 async def scan_x_japan(
     settings: AppSettings,
     enrich_top_n: int = 8,
@@ -214,29 +296,51 @@ async def scan_x_japan(
     viral_tweets: List[ViralTweetItem] = []
 
     async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
-        # 1. Fetch X Japan Trends
-        try:
-            trends_raw = await fetch_trends24_x_japan(client)
-        except Exception as exc:
-            warnings.append(f"Không tải được X Japan Trends (Trends24): {exc}")
+        # 1. Fetch X Japan Trends from Trends24 + GetDayTrends X JP in parallel (100% X platform, free)
+        t24_res, gdt_res = await asyncio.gather(
+            fetch_trends24_x_japan(client),
+            fetch_getdaytrends_x_japan(client),
+            return_exceptions=True,
+        )
+        seen_kw = set()
+        if isinstance(t24_res, list):
+            for item in t24_res:
+                low = item["keyword"].lower().lstrip("#")
+                if low not in seen_kw:
+                    seen_kw.add(low)
+                    trends_raw.append(item)
+        else:
+            warnings.append(f"Không tải được Trends24 X JP: {type(t24_res).__name__}")
+
+        if isinstance(gdt_res, list):
+            for item in gdt_res:
+                low = item["keyword"].lower().lstrip("#")
+                if low not in seen_kw:
+                    seen_kw.add(low)
+                    item["rank"] = len(trends_raw) + 1
+                    trends_raw.append(item)
 
         # 2. If X API is connected, hunt live shocking/controversial news tweets directly from X
         # Uses ONE consolidated query to stay fast and respect strict API rate limits (no 429!)
         shock_posts_from_x: List[XPostItem] = []
+        x_api_failed_permanently = False
         if x_ready:
             try:
-                p_list, _, _, warn = await search_x_with_provider(
+                p_list, _, used_prov, warn = await search_x_with_provider(
                     client, X_JAPAN_SHOCK_NEWS_QUERY, settings, limit=20, fetch_replies=False
                 )
                 if warn:
                     warnings.append(warn)
+                if used_prov == "x_trends_fallback":
+                    x_api_failed_permanently = True
                 seen_pids = set()
                 for p in p_list:
                     if p.id and p.id not in seen_pids:
                         seen_pids.add(p.id)
                         shock_posts_from_x.append(p)
             except Exception as exc:
-                warnings.append(f"Lỗi truy vấn tin sốc X ({settings.x_provider}): {exc}")
+                x_api_failed_permanently = True
+                warnings.append(f"Không gọi được X API ({settings.x_provider}): {type(exc).__name__} — đang dùng nguồn X Japan Trends miễn phí.")
 
             shock_posts_from_x.sort(
                 key=lambda p: (p.views, p.replies * 20 + p.retweets * 5 + p.likes),
@@ -308,7 +412,7 @@ async def scan_x_japan(
         # 3b. For high-rate-limit providers (not twitterapi_io free tier), enrich top trends;
         # for twitterapi_io, avoid firing extra scan calls so we never hit 429 (detailed X posts load on demand when clicking 'Soi X')
         enriched_map: Dict[str, List[XPostItem]] = {}
-        if x_ready and trends_raw and settings.x_provider != "twitterapi_io":
+        if x_ready and not x_api_failed_permanently and trends_raw and settings.x_provider != "twitterapi_io":
             sem = asyncio.Semaphore(3)
 
             async def _enrich_trend(kw: str):
@@ -325,7 +429,7 @@ async def scan_x_japan(
             for kw, p_list in enr_res:
                 enriched_map[kw] = p_list
 
-        for raw in trends_raw[:35]:
+        for raw in trends_raw[:50]:
             kw = raw["keyword"]
             t_posts = enriched_map.get(kw, [])
             sample_text = t_posts[0].text[:280] if t_posts else ""

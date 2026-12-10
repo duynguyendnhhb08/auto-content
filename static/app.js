@@ -1235,7 +1235,8 @@ function openSettingsModal() {
     document.getElementById("setGeminiKey").placeholder = s.gemini_configured
       ? `Đã lưu (${s.gemini_key_masked}) — để trống để giữ nguyên`
       : "Nhập AIza... từ Google AI Studio";
-    document.getElementById("setGeminiModel").value = s.gemini_model || "gemini-4-hydrogen";
+    document.getElementById("setGeminiModel").value =
+      s.gemini_model && s.gemini_model !== "gemini-4-argon" ? s.gemini_model : "gemini-3.1-flash-lite";
     document.getElementById("setXProvider").value = s.x_provider && s.x_provider !== "none" ? s.x_provider : "twitterapi_io";
     document.getElementById("setTwitterApiKey").value = "";
     document.getElementById("setTwitterApiKey").placeholder = s.twitterapi_io_configured
